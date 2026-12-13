@@ -1,0 +1,106 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // Modelo principal (orquestrador) — regra da skill free-orchestrate:
+  // permanece sempre em opencode/deepseek-v4.1-flash-free (retenção zero).
+  "model": "opencode/deepseek-v4.1-flash-free",
+  "default_agent": "build",
+
+  // Carrega automaticamente o plano e as especificações do Hidrate no contexto
+  "instructions": [
+    "docs/PLAN.md",
+    "docs/SPECS.md"
+  ],
+
+  // Camada 3 (Free-only): restringe os provedores ao catálogo gratuito do OpenCode
+  "provider": {
+    "use": ["opencode"]
+  },
+
+  // Camada 2 (Permissões do orquestrador):
+  // O lead pode lançar apenas os 4 workers gratuitos definidos abaixo.
+  "permissions": [
+    { "action": "subagent", "resource": "*", "effect": "deny" },
+    { "action": "subagent", "resource": "free-scout", "effect": "allow" },
+    { "action": "subagent", "resource": "free-coder", "effect": "allow" },
+    { "action": "subagent", "resource": "free-reviewer", "effect": "allow" },
+    { "action": "subagent", "resource": "free-longctx", "effect": "allow" },
+    { "action": "read", "resource": "*.env*", "effect": "ask" },
+    { "action": "shell", "resource": "git push *", "effect": "ask" }
+  ],
+
+  // Camada 1 (Agentes e workers gratuitos):
+  // Modelos selecionados exclusivamente entre os habilitados no seu OpenCode (12-12-2026).
+  "agents": {
+    "build": {
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "prompt": "Você é o orquestrador principal do projeto Hidrate (Electron 45 + Capacitor 9 + React 19 + TS 7 + Vite 8 + sql.js + Vitest, usando pnpm no Windows). Planeje, decomponha as fases de docs/PLAN.md e docs/SPECS.md em unidades independentes com arquivos disjuntos, delegue aos subagentes free-* com briefings autocontidos e só integre mudanças após evidência (diff + testes/build)."
+    },
+    "plan": {
+      "model": "opencode/deepseek-v4.1-flash-free"
+    },
+
+    // 1) Mapeamento e pesquisa somente leitura (1M contexto, retenção zero)
+    "free-scout": {
+      "description": "Exploração somente leitura do repositório Hidrate, dependências e mapeamento de arquivos.",
+      "mode": "subagent",
+      "model": "opencode/hy4-flash-free",
+      "temperature": 0.2,
+      "prompt": "Você é o free-scout do projeto Hidrate. Mapeie arquivos, símbolos, contratos (db, NotificationPort, scheduler, IPC Electron, Capacitor) e retorne apenas resumos curtos com referências arquivo:linha. Nunca edite arquivos nem invente caminhos.",
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "write", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "*", "effect": "deny" }
+      ]
+    },
+
+    // 2) Implementação rápida de unidades delimitadas (1M contexto, alta velocidade)
+    "free-coder": {
+      "description": "Implementação de módulos isolados do Hidrate (React/Tailwind, sql.js, scheduler, Electron, Capacitor).",
+      "mode": "subagent",
+      "model": "opencode/muse-ember-1.1-free",
+      "temperature": 0.2,
+      "prompt": "Você é o free-coder do projeto Hidrate. Implemente estritamente os arquivos e critérios de aceite do briefing usando React 19, TypeScript 7, Tailwind v4, sql.js e Vitest com pnpm. Ao finalizar, garanta que os arquivos foram gravados em disco, rode os checks solicitados e retorne o diff resumido e a saída dos testes.",
+      "permissions": [
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "git push *", "effect": "deny" }
+      ]
+    },
+
+    // 3) Revisão de código e execução de testes (1M contexto, forte em lógica/validação)
+    "free-reviewer": {
+      "description": "Revisão de diffs, validação de requisitos de SPECS.md e execução de testes Vitest/build.",
+      "mode": "subagent",
+      "model": "opencode/nemotron-3.5-super-vl-free",
+      "temperature": 0.1,
+      "prompt": "Você é o free-reviewer do projeto Hidrate. Revise os diffs recebidos contra docs/SPECS.md e docs/PLAN.md (segurança IPC, escrita atômica do sql.js, regras do scheduler, permissões Android/Electron). Execute pnpm test / pnpm build quando aplicável e reporte apenas achados objetivos com arquivo:linha.",
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "write", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "*", "effect": "ask" },
+        { "action": "shell", "resource": "pnpm test*", "effect": "allow" },
+        { "action": "shell", "resource": "pnpm build*", "effect": "allow" },
+        { "action": "shell", "resource": "pnpm vitest*", "effect": "allow" },
+        { "action": "shell", "resource": "git diff*", "effect": "allow" },
+        { "action": "shell", "resource": "git status*", "effect": "allow" }
+      ]
+    },
+
+    // 4) Leitura de contexto longo (4,2M contexto — docs extensos, logs Android/Electron, schemas)
+    "free-longctx": {
+      "description": "Leitura e síntese de arquivos extensos, logs de build Android/Electron e documentação longa (4,2M contexto).",
+      "mode": "subagent",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.2,
+      "prompt": "Você é o free-longctx do projeto Hidrate. Analise documentos extensos (PLAN.md, SPECS.md), logs grandes de Gradle/electron-builder ou múltiplos arquivos em lote e devolva apenas os pontos acionáveis com referências exatas.",
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "write", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "*", "effect": "deny" },
+        { "action": "subagent", "resource": "*", "effect": "deny" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,53 @@
+export type ReminderStatus = 'pending' | 'fired' | 'skipped';
+
+export interface Settings {
+  dailyGoalMl: number;
+  glassSizeMl: number;
+  intervalMinutes: number;
+  /** HH:mm no fuso local */
+  windowStart: string;
+  /** HH:mm no fuso local */
+  windowEnd: string;
+  soundEnabled: boolean;
+  skipWhenGoalMet: boolean;
+  autostart: boolean;
+  updatedAt: string;
+}
+
+export interface Intake {
+  id: number;
+  /** ISO 8601 com timezone */
+  consumedAt: string;
+  amountMl: number;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface ReminderRecord {
+  id: string;
+  scheduledAt: string;
+  status: ReminderStatus;
+  firedAt: string | null;
+}
+
+export interface DayBucket {
+  /** YYYY-MM-DD no fuso local */
+  date: string;
+  totalMl: number;
+  goalMl: number;
+  intakeCount: number;
+  percentage: number;
+}
+
+export const DEFAULT_SETTINGS: Omit<Settings, 'updatedAt'> = {
+  dailyGoalMl: 2000,
+  glassSizeMl: 200,
+  intervalMinutes: 60,
+  windowStart: '08:00',
+  windowEnd: '20:00',
+  soundEnabled: true,
+  skipWhenGoalMet: true,
+  autostart: false,
+};
+
+export const GLASS_PRESETS = [200, 250, 300, 500] as const;

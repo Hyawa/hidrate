@@ -1,0 +1,30 @@
+appId: com.hidrate.app
+productName: Hidrate
+copyright: Copyright © 2026 Hidrate
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+asarUnpack:
+  - dist/assets/*.wasm
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Hidrate
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}

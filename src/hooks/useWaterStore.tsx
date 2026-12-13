@@ -1,0 +1,203 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { DEFAULT_SETTINGS, type Intake, type Settings } from '@/lib/types';
+import type { IntakePatch, WaterRepository } from '@/lib/db/contract';
+import { openWaterDatabase } from '@/lib/db';
+import { createPersistence } from '@/lib/platform/persistence';
+import { totalMl } from '@/lib/metrics';
+import { dayKey } from '@/lib/time';
+
+interface WaterStoreValue {
+  ready: boolean;
+  error: string | null;
+  repository: WaterRepository | null;
+  settings: Settings;
+  todayIntakes: Intake[];
+  todayTotal: number;
+  revision: number;
+  addIntake(amountMl: number, consumedAt?: Date): Promise<void>;
+  addGlass(): Promise<void>;
+  undoLast(): Promise<void>;
+  updateIntake(id: number, patch: IntakePatch): Promise<void>;
+  deleteIntake(id: number): Promise<void>;
+  saveSettings(patch: Partial<Omit<Settings, 'updatedAt'>>): Promise<Settings>;
+  refresh(): Promise<void>;
+}
+
+const WaterContext = createContext<WaterStoreValue | null>(null);
+
+/**
+ * Repositório compartilhado durante a vida do app. Evita dupla abertura no
+ * StrictMode (dev) e corridas de persistência que fechariam o banco.
+ */
+let repositoryPromise: Promise<WaterRepository> | null = null;
+
+function getSharedRepository(): Promise<WaterRepository> {
+  if (!repositoryPromise) {
+    repositoryPromise = openWaterDatabase(createPersistence()).catch((error) => {
+      repositoryPromise = null;
+      throw error;
+    });
+  }
+  return repositoryPromise;
+}
+
+export function WaterProvider({ children }: { children: ReactNode }) {
+  const [repository, setRepository] = useState<WaterRepository | null>(null);
+  const [settings, setSettings] = useState<Settings>(() => ({
+    ...DEFAULT_SETTINGS,
+    updatedAt: new Date().toISOString(),
+  }));
+  const [todayIntakes, setTodayIntakes] = useState<Intake[]>([]);
+  const [revision, setRevision] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadToday = useCallback((repo: WaterRepository) => {
+    setSettings(repo.getSettings());
+    setTodayIntakes(repo.listIntakesForDay(dayKey(new Date())));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const repo = await getSharedRepository();
+        if (cancelled) return;
+        setRepository(repo);
+        loadToday(repo);
+        setReady(true);
+      } catch (cause) {
+        if (!cancelled) {
+          setError(cause instanceof Error ? cause.message : 'Falha ao abrir o banco de dados.');
+          setReady(true);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadToday]);
+
+  const refresh = useCallback(async () => {
+    if (!repository) return;
+    loadToday(repository);
+    setRevision((value) => value + 1);
+  }, [repository, loadToday]);
+
+  // Detecta a virada do dia e mantém o dashboard correto.
+  useEffect(() => {
+    if (!ready || !repository) return;
+    let lastKey = dayKey(new Date());
+    const timer = window.setInterval(() => {
+      const current = dayKey(new Date());
+      if (current !== lastKey) {
+        lastKey = current;
+        loadToday(repository);
+        setRevision((value) => value + 1);
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [ready, repository, loadToday]);
+
+  const addIntake = useCallback(
+    async (amountMl: number, consumedAt = new Date()) => {
+      if (!repository) throw new Error('Banco de dados ainda não está pronto.');
+      await repository.addIntake(amountMl, consumedAt);
+      await refresh();
+    },
+    [repository, refresh],
+  );
+
+  const addGlass = useCallback(async () => {
+    await addIntake(settings.glassSizeMl);
+  }, [addIntake, settings.glassSizeMl]);
+
+  const undoLast = useCallback(async () => {
+    if (!repository) return;
+    const latest = repository.listIntakesForDay(dayKey(new Date()))[0];
+    if (!latest) return;
+    await repository.deleteIntake(latest.id);
+    await refresh();
+  }, [repository, refresh]);
+
+  const updateIntake = useCallback(
+    async (id: number, patch: IntakePatch) => {
+      if (!repository) return;
+      await repository.updateIntake(id, patch);
+      await refresh();
+    },
+    [repository, refresh],
+  );
+
+  const deleteIntake = useCallback(
+    async (id: number) => {
+      if (!repository) return;
+      await repository.deleteIntake(id);
+      await refresh();
+    },
+    [repository, refresh],
+  );
+
+  const saveSettings = useCallback(
+    async (patch: Partial<Omit<Settings, 'updatedAt'>>) => {
+      if (!repository) throw new Error('Banco de dados ainda não está pronto.');
+      const next = await repository.updateSettings(patch);
+      setSettings(next);
+      setRevision((value) => value + 1);
+      return next;
+    },
+    [repository],
+  );
+
+  const value = useMemo<WaterStoreValue>(
+    () => ({
+      ready,
+      error,
+      repository,
+      settings,
+      todayIntakes,
+      todayTotal: totalMl(todayIntakes),
+      revision,
+      addIntake,
+      addGlass,
+      undoLast,
+      updateIntake,
+      deleteIntake,
+      saveSettings,
+      refresh,
+    }),
+    [
+      ready,
+      error,
+      repository,
+      settings,
+      todayIntakes,
+      revision,
+      addIntake,
+      addGlass,
+      undoLast,
+      updateIntake,
+      deleteIntake,
+      saveSettings,
+      refresh,
+    ],
+  );
+
+  return <WaterContext.Provider value={value}>{children}</WaterContext.Provider>;
+}
+
+export function useWaterStore(): WaterStoreValue {
+  const value = useContext(WaterContext);
+  if (!value) throw new Error('useWaterStore deve ser usado dentro de WaterProvider.');
+  return value;
+}
