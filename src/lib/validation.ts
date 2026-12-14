@@ -4,8 +4,10 @@ export interface SettingsDraft {
   dailyGoalMl: number;
   glassSizeMl: number;
   intervalMinutes: number;
-  windowStart: string;
-  windowEnd: string;
+  /** HH:mm previsto para o primeiro copo do dia. */
+  firstGlassTime: string;
+  /** HH:mm a partir do qual nenhum lembrete deve tocar. */
+  lastReminderTime: string;
 }
 
 export type SettingsErrors = Partial<Record<keyof SettingsDraft, string>>;
@@ -22,7 +24,8 @@ export const SETTINGS_LIMITS = {
   glassMax: 2_000,
   intervalMin: 5,
   intervalMax: 720,
-  windowMinMinutes: 30,
+  /** Distância mínima entre o primeiro copo previsto e o limite de silêncio. */
+  minReminderGapMinutes: 30,
 } as const;
 
 /** Validação pura usada pela tela de configurações e pelos testes. */
@@ -41,17 +44,17 @@ export function validateSettings(draft: SettingsDraft): ValidationResult {
     errors.intervalMinutes = `O intervalo deve ficar entre ${SETTINGS_LIMITS.intervalMin} e ${SETTINGS_LIMITS.intervalMax} minutos.`;
   }
 
-  if (parseClock(draft.windowStart) == null) {
-    errors.windowStart = 'Informe um horário válido (HH:mm).';
+  if (parseClock(draft.firstGlassTime) == null) {
+    errors.firstGlassTime = 'Informe um horário válido (HH:mm).';
   }
-  if (parseClock(draft.windowEnd) == null) {
-    errors.windowEnd = 'Informe um horário válido (HH:mm).';
+  if (parseClock(draft.lastReminderTime) == null) {
+    errors.lastReminderTime = 'Informe um horário válido (HH:mm).';
   }
 
-  if (!errors.windowStart && !errors.windowEnd) {
-    const minutes = windowMinutes(draft.windowStart, draft.windowEnd);
-    if (minutes < SETTINGS_LIMITS.windowMinMinutes) {
-      errors.windowEnd = `A janela ativa precisa ter pelo menos ${SETTINGS_LIMITS.windowMinMinutes} minutos (fim depois do início).`;
+  if (!errors.firstGlassTime && !errors.lastReminderTime) {
+    const minutes = windowMinutes(draft.firstGlassTime, draft.lastReminderTime);
+    if (minutes < SETTINGS_LIMITS.minReminderGapMinutes) {
+      errors.lastReminderTime = `O limite precisa ficar pelo menos ${SETTINGS_LIMITS.minReminderGapMinutes} minutos depois do primeiro copo previsto.`;
     }
   }
 

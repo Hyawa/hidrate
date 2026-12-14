@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-// Gera o WAV do alarme usado como som customizado da notificação no Android.
-// PCM 16-bit mono 44100 Hz, 3 beeps de ~180 ms em 880 Hz com envelope suave.
+// Gera os WAVs usados como som das notificações no Android.
+// - alarm.wav: PCM 16-bit mono 44100 Hz, 3 beeps de ~180 ms em 880 Hz.
+// - silent.wav: silêncio, para o canal "sem som" (o Android não permite
+//   remover o som de um canal de notificação depois de criado).
 //
 // Uso: node scripts/generate-alarm-wav.mjs [caminho-de-saida]
-// Padrão: android/app/src/main/res/raw/alarm.wav
+// Padrão: android/app/src/main/res/raw/alarm.wav (+ silent.wav ao lado)
 // Ver docs/SPECS.md §7.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const SAMPLE_RATE = 44100;
 const CHANNELS = 1;
@@ -41,8 +43,8 @@ function sampleAt(timeS) {
   return Math.max(-1, Math.min(1, value)) * PEAK_AMPLITUDE;
 }
 
-function buildWav() {
-  const numSamples = Math.round(TOTAL_DURATION_S * SAMPLE_RATE);
+function buildWav(durationS, sampler) {
+  const numSamples = Math.round(durationS * SAMPLE_RATE);
   const dataSize = numSamples * CHANNELS * (BITS_PER_SAMPLE / 8);
   const buffer = Buffer.alloc(44 + dataSize);
 
@@ -62,7 +64,7 @@ function buildWav() {
   buffer.writeUInt32LE(dataSize, 40);
 
   for (let i = 0; i < numSamples; i += 1) {
-    const value = sampleAt(i / SAMPLE_RATE);
+    const value = sampler(i / SAMPLE_RATE);
     const int16 = Math.round(value * 32767);
     buffer.writeInt16LE(int16, 44 + i * 2);
   }
@@ -71,8 +73,15 @@ function buildWav() {
 }
 
 mkdirSync(dirname(outputPath), { recursive: true });
-const wav = buildWav();
+const wav = buildWav(TOTAL_DURATION_S, sampleAt);
 writeFileSync(outputPath, wav);
+
+// 100 ms de silêncio absoluto: canal de notificação sem som no Android.
+const silentPath = join(dirname(outputPath), 'silent.wav');
+const silentWav = buildWav(0.1, () => 0);
+writeFileSync(silentPath, silentWav);
 
 console.log(outputPath);
 console.log(`${wav.length} bytes`);
+console.log(silentPath);
+console.log(`${silentWav.length} bytes`);

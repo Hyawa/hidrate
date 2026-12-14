@@ -34,7 +34,11 @@ export class ElectronNotifications implements NotificationPort {
     await this.api.notify.schedule(items);
   }
 
-  async notifyNow(_title: string, _body: string): Promise<void> {
+  async notifyNow(
+    _title: string,
+    _body: string,
+    _options?: ScheduleOptions,
+  ): Promise<void> {
     if (!this.api?.notify) return;
     await this.api.notify.test();
   }

@@ -27,19 +27,38 @@ Aplicativo de lembrete de ingestão de água com uma única codebase para **desk
 - Meta diária em ml (padrão: 2000 ml).
 - Tamanho do copo em ml (presets 200/250/300/500 + valor customizado).
 - Intervalo entre lembretes em minutos (padrão: 60).
-- Janela ativa (padrão: 08:00–20:00).
-- Ligar/desligar som do alarme.
+- Horário previsto do primeiro copo (padrão: 10:00) — âncora de reserva e
+  horário do aviso "bora começar?".
+- Limite "não perturbar após" (padrão: 22:00): nenhum aviso depois disso.
+- Ligar/desligar som da notificação (padrão: ligado no desktop, **desligado no
+  celular** — só notificação + vibração).
 - Iniciar com o sistema (somente desktop).
 - Permissão de notificações e botão "Testar notificação".
-- Resumo do agendamento efetivo (quantos lembretes e a que horas).
+- Resumo do agendamento efetivo (quantos avisos e a que horas).
 
 ### Regras de agendamento
-- Número de lembretes: `N = ceil(meta_diaria / tamanho_copo)`.
-- Intervalo efetivo: `min(intervalo_configurado, floor(janela_minutos / N))`.
-- Horários: `inicio_da_janela + i * intervalo_efetivo`, para `i = 0..N-1`.
-- Se a meta do dia já foi atingida, o lembrete é ignorado (evita incomodar).
-- Ao trocar configurações, o agendamento do dia é recalculado e reaplicado.
-- Ao virar o dia, gerar nova programação.
+- Número de copos do dia: `N = ceil(meta_diaria / tamanho_copo)` (teto de 64).
+- **Âncora no primeiro copo:** o primeiro copo registrado no dia vira o horário
+  zero. Os avisos seguem a cada `intervalo_configurado`, fixos:
+  `primeiro_copo + i * intervalo`, `i = 1..N-1` (o primeiro copo já ocupa o slot 0).
+  Copos de madrugada (antes de 05:00, ou do primeiro copo previsto se for mais
+  cedo) continuam contando no total do dia, mas **não** ancoram os avisos: são a
+  rotina da noite anterior.
+- **Antes do primeiro copo:** o app usa a mediana dos primeiros copos dos últimos
+  7 dias (fallback: horário previsto) e envia um único aviso "bora começar?"
+  nesse horário, seguido dos demais intervalos — assim os dias futuros continuam
+  cobertos mesmo se o app ficar fechado.
+- **Limite de silêncio:** nada é agendado depois de `não perturbar após`.
+- Se a meta do dia já foi atingida, nenhum aviso é gerado (evita incomodar).
+- O agendamento é recalculado ao registrar um copo (âncora real), ao trocar
+  configurações, ao bater a meta e na virada do dia (meia-noite).
+- **Vários dias de uma vez:** o app agenda hoje + os próximos dias (até 60
+  notificações pendentes, ~6 dias com a configuração padrão), para os lembretes
+  continuarem chegando mesmo se o aparelho ficar sem abrir o app.
+- **Alarme exato:** no Android 14+ o app declara `USE_EXACT_ALARM` (lembretes de
+  horário) e, se necessário, oferece o atalho “Permitir horários exatos”.
+- **Toque na notificação:** abre o app direto no dashboard, inclusive quando o
+  processo estava encerrado.
 
 ---
 
@@ -65,8 +84,9 @@ Aplicativo de lembrete de ingestão de água com uma única codebase para **desk
 - Meta: **2000 ml/dia**
 - Copo: **200 ml**
 - Intervalo: **60 min**
-- Janela: **08:00–20:00**
-- Resultado: **10 lembretes**, de 08:00 a 17:00
+- 1º copo previsto: **10:00**
+- Não perturbar após: **22:00**
+- Resultado: **10 avisos** (nudge + 9), de 10:00 a 19:00
 
 ---
 
@@ -106,9 +126,9 @@ settings (
   daily_goal_ml INTEGER NOT NULL DEFAULT 2000,
   glass_size_ml INTEGER NOT NULL DEFAULT 200,
   interval_minutes INTEGER NOT NULL DEFAULT 60,
-  window_start TEXT NOT NULL DEFAULT '08:00',
-  window_end TEXT NOT NULL DEFAULT '20:00',
-  sound_enabled INTEGER NOT NULL DEFAULT 1,
+  window_start TEXT NOT NULL DEFAULT '10:00',  -- 1º copo previsto
+  window_end TEXT NOT NULL DEFAULT '22:00',    -- não perturbar após
+  sound_enabled INTEGER NOT NULL DEFAULT 1,    -- Capacitor nasce 0 (só vibração)
   skip_when_goal_met INTEGER NOT NULL DEFAULT 1,
   autostart INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
@@ -194,6 +214,22 @@ Datas armazenadas em ISO 8601 com timezone (ou normalizadas para localtime docum
 
 ## 7. Estado atual
 
-- [x] Pasta `C:\Meus_Projetos\Hidrate` criada
-- [x] `docs/PLAN.md` criado
-- [ ] Implementação (Fases 0–6) — próxima sessão
+- [x] Pasta do projeto e `docs/PLAN.md`/`docs/SPECS.md` criados
+- [x] Fases 0–5 implementadas (domínio/SQLite, notificações, UI, Electron, Capacitor)
+- [x] `pnpm test`: **44 testes** passando (scheduler, métricas, validação, sql.js)
+- [x] `pnpm typecheck` e `pnpm build` limpos
+- [x] Agendamento ancorado no primeiro copo do dia (aviso "bora começar?" + limite de silêncio)
+- [x] Copos de madrugada (antes de 05:00) contam no total, mas não ancoram a rotina
+- [x] APK debug compilado e instalado em aparelho real (Galaxy M23, Android 14)
+- [x] Validação em dispositivo:
+  - [x] notificação de teste com ícone e som do app
+  - [x] notificação de teste no canal silencioso quando o som está desligado
+  - [x] lembrete disparado com o app em segundo plano
+  - [x] lembrete disparado com o processo encerrado (`am kill`)
+  - [x] toque na notificação abre o dashboard, inclusive em cold start
+  - [x] 60 notificações nativas agendadas cobrindo 6 dias
+  - [x] dados preservados após reinstalação (banco restaurado)
+- [ ] Validar em dispositivo a nova regra ancorada (registrar 1º copo e conferir o reagendamento)
+- [ ] iOS: projeto gerável, mas build/assinatura exigem macOS + Xcode
+- [x] Empacotamento desktop (NSIS/portable) gerado em `release/`
+- [ ] Validação final do instalador desktop (instalar, tray, auto-start)

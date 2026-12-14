@@ -1,5 +1,11 @@
 export type PermissionState = 'granted' | 'denied' | 'prompt' | 'unsupported';
 
+/**
+ * Android 14+ exige uma autorização própria para alarmes exatos
+ * ("Alarmes e lembretes"). Sem ela, as notificações podem atrasar.
+ */
+export type ExactAlarmState = 'granted' | 'denied' | 'unsupported';
+
 export interface NotificationScheduleItem {
   /** id numérico estável (Android/iOS) */
   id: number;
@@ -25,5 +31,10 @@ export interface NotificationPort {
   cancelAll(): Promise<void>;
   schedule(items: NotificationScheduleItem[], options: ScheduleOptions): Promise<void>;
   /** Notificação imediata para o botão "Testar notificação". */
-  notifyNow(title: string, body: string): Promise<void>;
+  notifyNow(title: string, body: string, options?: ScheduleOptions): Promise<void>;
+
+  /** Disponível apenas no Android; demais plataformas retornam 'unsupported'. */
+  getExactAlarmState?(): Promise<ExactAlarmState>;
+  /** Abre a tela do sistema para permitir alarmes exatos (Android 14+). */
+  requestExactAlarm?(): Promise<void>;
 }

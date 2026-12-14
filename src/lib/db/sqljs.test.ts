@@ -9,9 +9,10 @@ import { DEFAULT_SETTINGS } from '@/lib/types';
 
 /** Adapter em memória: guarda os bytes exportados para reabrir o banco depois. */
 class MemoryPersistence implements PersistenceAdapter {
-  readonly kind = 'web' as const;
   private data: Uint8Array | null = null;
   saveCount = 0;
+
+  constructor(readonly kind: PersistenceAdapter['kind'] = 'web') {}
 
   async load(): Promise<Uint8Array | null> {
     return this.data ? new Uint8Array(this.data) : null;
@@ -40,8 +41,8 @@ describe('openWaterDatabase (sql.js)', () => {
       expect(settings.dailyGoalMl).toBe(DEFAULT_SETTINGS.dailyGoalMl);
       expect(settings.glassSizeMl).toBe(DEFAULT_SETTINGS.glassSizeMl);
       expect(settings.intervalMinutes).toBe(DEFAULT_SETTINGS.intervalMinutes);
-      expect(settings.windowStart).toBe(DEFAULT_SETTINGS.windowStart);
-      expect(settings.windowEnd).toBe(DEFAULT_SETTINGS.windowEnd);
+      expect(settings.firstGlassTime).toBe(DEFAULT_SETTINGS.firstGlassTime);
+      expect(settings.lastReminderTime).toBe(DEFAULT_SETTINGS.lastReminderTime);
       expect(settings.soundEnabled).toBe(DEFAULT_SETTINGS.soundEnabled);
       expect(settings.skipWhenGoalMet).toBe(DEFAULT_SETTINGS.skipWhenGoalMet);
       expect(settings.autostart).toBe(DEFAULT_SETTINGS.autostart);
@@ -50,6 +51,18 @@ describe('openWaterDatabase (sql.js)', () => {
       expect(persistence.saveCount).toBeGreaterThan(0);
     } finally {
       repo.close();
+    }
+  });
+
+  it('no celular o padrão é sem som (só vibração); no desktop, com som', async () => {
+    const mobile = await openRepo(new MemoryPersistence('capacitor'));
+    const desktop = await openRepo(new MemoryPersistence('electron'));
+    try {
+      expect(mobile.getSettings().soundEnabled).toBe(false);
+      expect(desktop.getSettings().soundEnabled).toBe(true);
+    } finally {
+      mobile.close();
+      desktop.close();
     }
   });
 
@@ -100,11 +113,11 @@ describe('openWaterDatabase (sql.js)', () => {
       const after = await repo.updateSettings({
         dailyGoalMl: 2500,
         soundEnabled: false,
-        windowStart: '07:30',
+        firstGlassTime: '07:30',
       });
       expect(after.dailyGoalMl).toBe(2500);
       expect(after.soundEnabled).toBe(false);
-      expect(after.windowStart).toBe('07:30');
+      expect(after.firstGlassTime).toBe('07:30');
       expect(after.glassSizeMl).toBe(before.glassSizeMl);
       expect(Date.parse(after.updatedAt)).toBeGreaterThanOrEqual(Date.parse(before.updatedAt));
     } finally {

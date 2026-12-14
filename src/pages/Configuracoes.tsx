@@ -55,8 +55,8 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
   const [goalInput, setGoalInput] = useState<string>(String(settings.dailyGoalMl));
   const [glassInput, setGlassInput] = useState<string>(String(settings.glassSizeMl));
   const [intervalInput, setIntervalInput] = useState<string>(String(settings.intervalMinutes));
-  const [windowStart, setWindowStart] = useState<string>(settings.windowStart);
-  const [windowEnd, setWindowEnd] = useState<string>(settings.windowEnd);
+  const [firstGlassTime, setFirstGlassTime] = useState<string>(settings.firstGlassTime);
+  const [lastReminderTime, setLastReminderTime] = useState<string>(settings.lastReminderTime);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(settings.soundEnabled);
   const [skipWhenGoalMet, setSkipWhenGoalMet] = useState<boolean>(settings.skipWhenGoalMet);
   const [autostart, setAutostart] = useState<boolean>(settings.autostart);
@@ -64,6 +64,7 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
   const [fieldErrors, setFieldErrors] = useState<SettingsErrors>({});
   const [saving, setSaving] = useState<boolean>(false);
   const [requestingPermission, setRequestingPermission] = useState<boolean>(false);
+  const [requestingExactAlarm, setRequestingExactAlarm] = useState<boolean>(false);
   const [testingNotification, setTestingNotification] = useState<boolean>(false);
   const [toast, setToast] = useState<ToastState | null>(null);
 
@@ -78,10 +79,10 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
       dailyGoalMl: parseNumber(goalInput),
       glassSizeMl: parseNumber(glassInput),
       intervalMinutes: parseNumber(intervalInput),
-      windowStart,
-      windowEnd,
+      firstGlassTime,
+      lastReminderTime,
     }),
-    [goalInput, glassInput, intervalInput, windowStart, windowEnd],
+    [goalInput, glassInput, intervalInput, firstGlassTime, lastReminderTime],
   );
 
   // Valores seguros para a prévia do agendamento (a validação de verdade
@@ -99,18 +100,25 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
           dailyGoalMl: previewGoal,
           glassSizeMl: previewGlass,
           intervalMinutes: previewInterval,
-          windowStart: draft.windowStart,
-          windowEnd: draft.windowEnd,
+          firstGlassTime: draft.firstGlassTime,
+          lastReminderTime: draft.lastReminderTime,
           skipWhenGoalMet,
         },
         new Date(),
         0,
       ),
-    [previewGoal, previewGlass, previewInterval, draft.windowStart, draft.windowEnd, skipWhenGoalMet],
+    [
+      previewGoal,
+      previewGlass,
+      previewInterval,
+      draft.firstGlassTime,
+      draft.lastReminderTime,
+      skipWhenGoalMet,
+    ],
   );
 
-  const windowMins = windowMinutes(draft.windowStart, draft.windowEnd);
-  const windowInvalid = windowMins < 30;
+  const gapMins = windowMinutes(draft.firstGlassTime, draft.lastReminderTime);
+  const gapInvalid = gapMins < 30;
   const shownReminders = previewPlan.reminders.slice(0, 12);
   const extraReminders = previewPlan.reminders.length - shownReminders.length;
 
@@ -128,8 +136,8 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
       dailyGoalMl: Math.round(draft.dailyGoalMl),
       glassSizeMl: Math.round(draft.glassSizeMl),
       intervalMinutes: Math.round(draft.intervalMinutes),
-      windowStart: draft.windowStart,
-      windowEnd: draft.windowEnd,
+      firstGlassTime: draft.firstGlassTime,
+      lastReminderTime: draft.lastReminderTime,
     };
 
     const validation = validateSettings(normalized);
@@ -152,8 +160,8 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
         dailyGoalMl: normalized.dailyGoalMl,
         glassSizeMl: normalized.glassSizeMl,
         intervalMinutes: normalized.intervalMinutes,
-        windowStart: normalized.windowStart,
-        windowEnd: normalized.windowEnd,
+        firstGlassTime: normalized.firstGlassTime,
+        lastReminderTime: normalized.lastReminderTime,
         soundEnabled,
         skipWhenGoalMet,
         autostart: isElectron ? autostart : settings.autostart,
@@ -162,10 +170,10 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
       setGoalInput(String(saved.dailyGoalMl));
       setGlassInput(String(saved.glassSizeMl));
       setIntervalInput(String(saved.intervalMinutes));
-      setWindowStart(saved.windowStart);
-      setWindowEnd(saved.windowEnd);
+      setFirstGlassTime(saved.firstGlassTime);
+      setLastReminderTime(saved.lastReminderTime);
       setToast({
-        message: 'Configurações salvas. O agendamento de hoje foi atualizado.',
+        message: 'Configurações salvas. O agendamento foi atualizado.',
         tone: 'success',
       });
     } catch (cause) {
@@ -206,6 +214,32 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
       });
     } finally {
       setRequestingPermission(false);
+    }
+  }
+
+  async function handleExactAlarm(): Promise<void> {
+    if (requestingExactAlarm) return;
+    setRequestingExactAlarm(true);
+    setToast(null);
+    try {
+      const state = await reminders.requestExactAlarm();
+      if (state === 'granted') {
+        setToast({ message: 'Alarmes exatos ativados. Os lembretes vão chegar no horário.', tone: 'success' });
+      } else if (state === 'denied') {
+        setToast({
+          message: 'Permissão de alarmes exatos ainda negada. Os lembretes podem atrasar alguns minutos.',
+          tone: 'error',
+        });
+      } else {
+        setToast({ message: 'Este aparelho não exige autorização de alarmes exatos.', tone: 'success' });
+      }
+    } catch (cause) {
+      setToast({
+        message: errorMessage(cause, 'Não foi possível abrir as configurações de alarmes exatos.'),
+        tone: 'error',
+      });
+    } finally {
+      setRequestingExactAlarm(false);
     }
   }
 
@@ -353,7 +387,7 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
               <SettingsField
                 label="Intervalo entre lembretes"
                 htmlFor="cfg-interval"
-                hint="Tempo máximo entre um lembrete e outro, dentro da janela ativa."
+                hint="Tempo entre os avisos, contado a partir do seu primeiro copo do dia até o limite de silêncio."
                 error={fieldErrors.intervalMinutes}
               >
                 <div className="relative">
@@ -383,44 +417,44 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
               </SettingsField>
 
               <SettingsField
-                label="Janela ativa"
-                htmlFor="cfg-window-start"
-                hint="Fora deste horário, nenhum lembrete toca."
-                error={fieldErrors.windowStart ?? fieldErrors.windowEnd}
+                label="Rotina do dia"
+                htmlFor="cfg-first-glass"
+                hint="Os lembretes contam a partir do primeiro copo que você registrar. Antes disso, o horário previsto é a referência."
+                error={fieldErrors.firstGlassTime ?? fieldErrors.lastReminderTime}
               >
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label htmlFor="cfg-window-start" className="label">
-                      Início
+                    <label htmlFor="cfg-first-glass" className="label">
+                      1º copo previsto
                     </label>
                     <input
-                      id="cfg-window-start"
+                      id="cfg-first-glass"
                       className="input tabular"
                       type="time"
-                      value={windowStart}
+                      value={firstGlassTime}
                       disabled={saving}
-                      aria-invalid={Boolean(fieldErrors.windowStart)}
+                      aria-invalid={Boolean(fieldErrors.firstGlassTime)}
                       onChange={(event) => {
-                        setWindowStart(event.target.value);
-                        clearFieldError('windowStart');
-                        clearFieldError('windowEnd');
+                        setFirstGlassTime(event.target.value);
+                        clearFieldError('firstGlassTime');
+                        clearFieldError('lastReminderTime');
                       }}
                     />
                   </div>
                   <div>
-                    <label htmlFor="cfg-window-end" className="label">
-                      Fim
+                    <label htmlFor="cfg-last-reminder" className="label">
+                      Não perturbar após
                     </label>
                     <input
-                      id="cfg-window-end"
+                      id="cfg-last-reminder"
                       className="input tabular"
                       type="time"
-                      value={windowEnd}
+                      value={lastReminderTime}
                       disabled={saving}
-                      aria-invalid={Boolean(fieldErrors.windowEnd)}
+                      aria-invalid={Boolean(fieldErrors.lastReminderTime)}
                       onChange={(event) => {
-                        setWindowEnd(event.target.value);
-                        clearFieldError('windowEnd');
+                        setLastReminderTime(event.target.value);
+                        clearFieldError('lastReminderTime');
                       }}
                     />
                   </div>
@@ -436,8 +470,12 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
               <Toggle
                 checked={soundEnabled}
                 onChange={setSoundEnabled}
-                label="Som do alarme"
-                description="Toca um alarme sonoro junto com a notificação."
+                label="Som na notificação"
+                description={
+                  isElectron
+                    ? 'Três bipes curtos no horário do lembrete. Desligado, só aparece a notificação do sistema.'
+                    : 'Desligado (padrão no celular): só notificação e vibração. Ligado toca um bipe curto no volume de notificação — nunca um despertador.'
+                }
                 disabled={saving}
               />
               <Toggle
@@ -470,12 +508,12 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
                 {summarizeSchedule(previewPlan)}
               </p>
 
-              {windowInvalid ? (
+              {gapInvalid ? (
                 <p className="mt-3 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm leading-relaxed text-amber-800 ring-1 ring-amber-200/70">
                   <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>
-                    Janela inválida: o fim precisa vir depois do início, com pelo menos 30 minutos
-                    de diferença.
+                    Horários inválidos: o limite de silêncio precisa ficar pelo menos 30 minutos
+                    depois do primeiro copo previsto.
                   </span>
                 </p>
               ) : shownReminders.length > 0 ? (
@@ -497,29 +535,27 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
                 </ul>
               ) : (
                 <p className="mt-3 text-sm text-slate-400">
-                  Sem horários para mostrar com estes valores — confira a meta, o copo e a janela.
+                  Sem horários para mostrar com estes valores — confira a meta, o copo e os horários.
                 </p>
               )}
 
               <div className="mt-4 rounded-xl bg-brand-50/70 p-3.5 text-xs leading-relaxed text-brand-900 ring-1 ring-brand-100">
                 <p>
-                  <strong className="font-semibold">Como calculamos:</strong> são{' '}
+                  <strong className="font-semibold">Como calculamos:</strong> com{' '}
                   <span className="tabular">
                     N = ceil({formatMl(previewGoal)} ÷ {formatMl(previewGlass)}) ={' '}
-                    {previewPlan.reminderCount}{' '}
-                    {previewPlan.reminderCount === 1 ? 'lembrete' : 'lembretes'}
-                  </span>
-                  , espaçados pelo intervalo efetivo de{' '}
-                  <span className="tabular">
-                    {previewPlan.effectiveIntervalMinutes > 0
-                      ? `${previewPlan.effectiveIntervalMinutes} min`
-                      : '—'}
+                    {previewGlass > 0 ? Math.ceil(previewGoal / previewGlass) : 0} copos
                   </span>{' '}
-                  (o menor entre o seu intervalo, de{' '}
-                  <span className="tabular">{previewInterval} min</span>,
-                  e o que cabe na sua janela de{' '}
-
-                  <span className="tabular">{windowMins} min</span>).
+                  no dia, o primeiro copo que você registrar vira o horário zero. Os avisos seguem a
+                  cada <span className="tabular">{previewInterval} min</span> e nada toca depois de{' '}
+                  <span className="tabular">{draft.lastReminderTime || '—'}</span>, para não
+                  perturbar.
+                </p>
+                <p className="mt-2">
+                  A prévia usa o horário previsto de{' '}
+                  <span className="tabular">{draft.firstGlassTime || '—'}</span>: o primeiro aviso é
+                  o convite para começar. Assim que você registra o primeiro copo, os horários são
+                  recalculados a partir dele.
                 </p>
               </div>
             </section>
@@ -545,6 +581,31 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
                       ? 'Este ambiente não oferece notificações do sistema; os lembretes só aparecem dentro do app.'
                       : 'Sem a sua permissão, o Hidrate não consegue te lembrar de beber água com o app fechado.'}
               </p>
+
+              {reminders.exactAlarm === 'denied' && (
+                <div className="mt-3 flex flex-col gap-2.5 rounded-xl bg-amber-50 p-3.5 ring-1 ring-amber-200/70">
+                  <p className="flex items-start gap-2 text-sm leading-relaxed text-amber-800">
+                    <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      O Android também precisa liberar <strong className="font-semibold">alarmes e
+                      lembretes exatos</strong> para o aviso tocar no minuto certo.
+                    </span>
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-secondary w-full sm:w-auto"
+                    onClick={() => void handleExactAlarm()}
+                    disabled={requestingExactAlarm}
+                  >
+                    {requestingExactAlarm ? (
+                      <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Clock className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    Permitir horários exatos
+                  </button>
+                </div>
+              )}
 
               <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
                 <button
@@ -580,6 +641,10 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
                   <strong className="font-semibold text-slate-500">Android 13 ou superior:</strong> o
                   sistema pede a permissão na primeira abertura. Se você recusar, libere depois em
                   Ajustes do app → Notificações.
+                </li>
+                <li>
+                  <strong className="font-semibold text-slate-500">No celular:</strong> o padrão é
+                  notificação + vibração, sem som. Nada de alarme de despertador, mesmo de madrugada.
                 </li>
                 <li className="flex gap-1.5">
                   <Monitor className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />

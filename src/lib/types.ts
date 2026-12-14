@@ -4,10 +4,17 @@ export interface Settings {
   dailyGoalMl: number;
   glassSizeMl: number;
   intervalMinutes: number;
-  /** HH:mm no fuso local */
-  windowStart: string;
-  /** HH:mm no fuso local */
-  windowEnd: string;
+  /**
+   * HH:mm no fuso local. Horário **previsto** do primeiro copo: usado para o
+   * lembrete "bora começar?" e como âncora de reserva enquanto o primeiro copo
+   * do dia ainda não foi registrado.
+   */
+  firstGlassTime: string;
+  /**
+   * HH:mm no fuso local. Último horário em que um lembrete pode tocar
+   * ("não perturbar após"). Precisa ser pelo menos 30 min depois do primeiro.
+   */
+  lastReminderTime: string;
   soundEnabled: boolean;
   skipWhenGoalMet: boolean;
   autostart: boolean;
@@ -43,8 +50,8 @@ export const DEFAULT_SETTINGS: Omit<Settings, 'updatedAt'> = {
   dailyGoalMl: 2000,
   glassSizeMl: 200,
   intervalMinutes: 60,
-  windowStart: '08:00',
-  windowEnd: '20:00',
+  firstGlassTime: '10:00',
+  lastReminderTime: '22:00',
   soundEnabled: true,
   skipWhenGoalMet: true,
   autostart: false,

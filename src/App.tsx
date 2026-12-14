@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
 import { Droplets, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Nav } from '@/components/Nav';
 import { useReminders } from '@/hooks/useReminders';
@@ -57,8 +59,24 @@ function ErrorScreen({ message }: { message: string }) {
 }
 
 function AppContent() {
-  const { ready, error, settings, todayTotal, refresh, addGlass } = useWaterStore();
-  const reminders = useReminders(settings, todayTotal, ready, refresh);
+  const {
+    ready,
+    error,
+    settings,
+    todayTotal,
+    todayFirstIntakeAt,
+    recentFirstIntakeMinutes,
+    refresh,
+    addGlass,
+  } = useWaterStore();
+  const reminders = useReminders(
+    settings,
+    todayTotal,
+    todayFirstIntakeAt,
+    recentFirstIntakeMinutes,
+    ready,
+    refresh,
+  );
   const [tab, setTab] = useState<TabKey>(readInitialTab);
 
   const changeTab = useCallback((next: TabKey) => {
@@ -81,6 +99,33 @@ function AppContent() {
       window.removeEventListener('keydown', onFirstGesture);
     };
   }, []);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let disposed = false;
+    let removeListener: (() => Promise<void>) | null = null;
+
+    void (async () => {
+      try {
+        const handle = await LocalNotifications.addListener(
+          'localNotificationActionPerformed',
+          () => changeTab('dashboard'),
+        );
+        if (disposed) {
+          await handle.remove();
+          return;
+        }
+        removeListener = () => handle.remove();
+      } catch {
+        // Plugin indisponível (ex.: web): o app continua normalmente.
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      void removeListener?.();
+    };
+  }, [changeTab]);
 
   useEffect(() => {
     const api = window.electronAPI;

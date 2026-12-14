@@ -8,6 +8,7 @@ export { CapacitorNotifications } from '@/lib/notifications/capacitor';
 export { ElectronNotifications } from '@/lib/notifications/electron';
 export { WebNotifications } from '@/lib/notifications/web';
 export type {
+  ExactAlarmState,
   NotificationPort,
   NotificationScheduleItem,
   PermissionState,

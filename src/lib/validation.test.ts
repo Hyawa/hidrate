@@ -5,8 +5,8 @@ const valid = {
   dailyGoalMl: 2000,
   glassSizeMl: 200,
   intervalMinutes: 60,
-  windowStart: '08:00',
-  windowEnd: '20:00',
+  firstGlassTime: '10:00',
+  lastReminderTime: '22:00',
 };
 
 describe('validateSettings', () => {
@@ -29,14 +29,18 @@ describe('validateSettings', () => {
     expect(validateSettings({ ...valid, intervalMinutes: 1000 }).ok).toBe(false);
   });
 
-  it('rejeita janela invertida ou curta demais', () => {
-    expect(validateSettings({ ...valid, windowStart: '20:00', windowEnd: '08:00' }).ok).toBe(false);
-    expect(validateSettings({ ...valid, windowStart: '19:50', windowEnd: '20:00' }).ok).toBe(false);
+  it('rejeita limite antes do primeiro copo ou curto demais', () => {
+    expect(
+      validateSettings({ ...valid, firstGlassTime: '22:00', lastReminderTime: '10:00' }).ok,
+    ).toBe(false);
+    expect(
+      validateSettings({ ...valid, firstGlassTime: '21:50', lastReminderTime: '22:00' }).ok,
+    ).toBe(false);
   });
 
   it('rejeita horário inválido', () => {
-    const result = validateSettings({ ...valid, windowStart: '25:99' });
+    const result = validateSettings({ ...valid, firstGlassTime: '25:99' });
     expect(result.ok).toBe(false);
-    expect(result.errors.windowStart).toBeTruthy();
+    expect(result.errors.firstGlassTime).toBeTruthy();
   });
 });

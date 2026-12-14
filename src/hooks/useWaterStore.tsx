@@ -7,11 +7,13 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { subDays } from 'date-fns';
 import { DEFAULT_SETTINGS, type Intake, type Settings } from '@/lib/types';
 import type { IntakePatch, WaterRepository } from '@/lib/db/contract';
 import { openWaterDatabase } from '@/lib/db';
 import { createPersistence } from '@/lib/platform/persistence';
 import { totalMl } from '@/lib/metrics';
+import { earliestAnchorMinutes } from '@/lib/scheduler';
 import { dayKey } from '@/lib/time';
 
 interface WaterStoreValue {
@@ -21,6 +23,10 @@ interface WaterStoreValue {
   settings: Settings;
   todayIntakes: Intake[];
   todayTotal: number;
+  /** Primeiro copo registrado hoje: âncora dos lembretes. */
+  todayFirstIntakeAt: Date | null;
+  /** Minutos-do-dia dos primeiros copos dos últimos 7 dias (previsão). */
+  recentFirstIntakeMinutes: number[];
   revision: number;
   addIntake(amountMl: number, consumedAt?: Date): Promise<void>;
   addGlass(): Promise<void>;
@@ -39,6 +45,42 @@ const WaterContext = createContext<WaterStoreValue | null>(null);
  */
 let repositoryPromise: Promise<WaterRepository> | null = null;
 
+/** Primeiro copo elegível a âncora de uma lista, ou null quando não houve nenhum. */
+function firstIntakeAt(intakes: Intake[], floorMinutes: number): Date | null {
+  return intakes.reduce<Date | null>((earliest, intake) => {
+    const at = new Date(intake.consumedAt);
+    if (at.getHours() * 60 + at.getMinutes() < floorMinutes) return earliest;
+    return !earliest || at < earliest ? at : earliest;
+  }, null);
+}
+
+/**
+ * Primeiro copo elegível de cada dia nos últimos dias, como minutos desde a
+ * meia-noite. Alimenta a previsão do horário do primeiro copo dos próximos
+ * dias. Copos de madrugada (antes do piso) ficam de fora para não deslocar a
+ * rotina — ver docs/SPECS.md §8.
+ */
+function firstIntakeMinutes(
+  repo: WaterRepository,
+  now: Date,
+  floorMinutes: number,
+): number[] {
+  const days = 7;
+  const from = dayKey(subDays(now, days - 1));
+  const perDay = new Map<string, Date>();
+
+  for (const intake of repo.listIntakesBetween(from, dayKey(now))) {
+    const at = new Date(intake.consumedAt);
+    const minutes = at.getHours() * 60 + at.getMinutes();
+    if (minutes < floorMinutes) continue;
+    const key = dayKey(at);
+    const current = perDay.get(key);
+    if (!current || at < current) perDay.set(key, at);
+  }
+
+  return [...perDay.values()].map((at) => at.getHours() * 60 + at.getMinutes());
+}
+
 function getSharedRepository(): Promise<WaterRepository> {
   if (!repositoryPromise) {
     repositoryPromise = openWaterDatabase(createPersistence()).catch((error) => {
@@ -56,13 +98,21 @@ export function WaterProvider({ children }: { children: ReactNode }) {
     updatedAt: new Date().toISOString(),
   }));
   const [todayIntakes, setTodayIntakes] = useState<Intake[]>([]);
+  const [todayFirstIntakeAt, setTodayFirstIntakeAt] = useState<Date | null>(null);
+  const [recentFirstIntakeMinutes, setRecentFirstIntakeMinutes] = useState<number[]>([]);
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadToday = useCallback((repo: WaterRepository) => {
-    setSettings(repo.getSettings());
-    setTodayIntakes(repo.listIntakesForDay(dayKey(new Date())));
+    const now = new Date();
+    const nextSettings = repo.getSettings();
+    const floor = earliestAnchorMinutes(nextSettings.firstGlassTime);
+    const intakes = repo.listIntakesForDay(dayKey(now));
+    setSettings(nextSettings);
+    setTodayIntakes(intakes);
+    setTodayFirstIntakeAt(firstIntakeAt(intakes, floor));
+    setRecentFirstIntakeMinutes(firstIntakeMinutes(repo, now, floor));
   }, []);
 
   useEffect(() => {
@@ -153,10 +203,12 @@ export function WaterProvider({ children }: { children: ReactNode }) {
       if (!repository) throw new Error('Banco de dados ainda não está pronto.');
       const next = await repository.updateSettings(patch);
       setSettings(next);
+      // O piso de âncora pode mudar junto com o horário previsto do 1º copo.
+      loadToday(repository);
       setRevision((value) => value + 1);
       return next;
     },
-    [repository],
+    [repository, loadToday],
   );
 
   const value = useMemo<WaterStoreValue>(
@@ -167,6 +219,8 @@ export function WaterProvider({ children }: { children: ReactNode }) {
       settings,
       todayIntakes,
       todayTotal: totalMl(todayIntakes),
+      todayFirstIntakeAt,
+      recentFirstIntakeMinutes,
       revision,
       addIntake,
       addGlass,
@@ -182,6 +236,8 @@ export function WaterProvider({ children }: { children: ReactNode }) {
       repository,
       settings,
       todayIntakes,
+      todayFirstIntakeAt,
+      recentFirstIntakeMinutes,
       revision,
       addIntake,
       addGlass,

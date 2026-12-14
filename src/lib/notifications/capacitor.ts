@@ -1,14 +1,23 @@
+import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type {
+  ExactAlarmState,
   NotificationPort,
   NotificationScheduleItem,
   PermissionState,
   ScheduleOptions,
 } from '@/lib/notifications/port';
 
-const CHANNEL_ID = 'hidrate';
+const SOUND_CHANNEL_ID = 'hidrate-sound';
+const SILENT_CHANNEL_ID = 'hidrate-silent';
 const CHANNEL_NAME = 'Lembretes de hidratação';
 const ALARM_SOUND = 'alarm.wav';
+/**
+ * WAV de silêncio. No Android 8+ o som é imutável por canal, então alternar
+ * "som do alarme" exige canais distintos (e não dá para remover o som do
+ * canal depois de criado).
+ */
+const SILENT_SOUND = 'silent.wav';
 const SMALL_ICON = 'ic_stat_hidrate';
 const ICON_COLOR = '#0ea5e9';
 const TEST_NOTIFICATION_ID = 999999;
@@ -56,17 +65,50 @@ export class CapacitorNotifications implements NotificationPort {
   }
 
   /** Cria/garante o canal Android do Hidrate. Idempotente: ignora erro de canal já existente. */
-  private async ensureChannel(): Promise<void> {
+  private async ensureChannel(soundEnabled: boolean): Promise<void> {
     try {
       await LocalNotifications.createChannel({
-        id: CHANNEL_ID,
+        id: soundEnabled ? SOUND_CHANNEL_ID : SILENT_CHANNEL_ID,
         name: CHANNEL_NAME,
         importance: 5,
-        sound: ALARM_SOUND,
+        sound: soundEnabled ? ALARM_SOUND : SILENT_SOUND,
         vibration: true,
       });
     } catch {
       // Canal já existente, ou plataforma sem suporte a canais (iOS/web).
+    }
+  }
+
+  private isAndroid(): boolean {
+    try {
+      return Capacitor.getPlatform() === 'android';
+    } catch {
+      return false;
+    }
+  }
+
+  /** O agendamento exato precisa de autorização própria no Android 12+. */
+  private async exactAlarmGranted(): Promise<boolean> {
+    if (!this.isAndroid()) return false;
+    try {
+      const status = await LocalNotifications.checkExactNotificationSetting();
+      return status.exact_alarm === 'granted';
+    } catch {
+      return false;
+    }
+  }
+
+  async getExactAlarmState(): Promise<ExactAlarmState> {
+    if (!this.isAndroid()) return 'unsupported';
+    return (await this.exactAlarmGranted()) ? 'granted' : 'denied';
+  }
+
+  async requestExactAlarm(): Promise<void> {
+    if (!this.isAndroid()) return;
+    try {
+      await LocalNotifications.changeExactNotificationSetting();
+    } catch {
+      // Sem suporte/atividade disponível: o usuário pode ajustar manualmente.
     }
   }
 
@@ -82,8 +124,11 @@ export class CapacitorNotifications implements NotificationPort {
     items: NotificationScheduleItem[],
     options: ScheduleOptions,
   ): Promise<void> {
-    await this.ensureChannel();
+    await this.ensureChannel(options.soundEnabled);
     if (items.length === 0) return;
+
+    const exact = await this.exactAlarmGranted();
+    const androidOptions = this.isAndroid() ? { isExactNotification: exact } : {};
 
     await LocalNotifications.schedule({
       notifications: items.map((item) => ({
@@ -94,17 +139,24 @@ export class CapacitorNotifications implements NotificationPort {
           at: new Date(item.at),
           allowWhileIdle: true,
         },
-        channelId: CHANNEL_ID,
-        sound: options.soundEnabled ? ALARM_SOUND : undefined,
+        channelId: options.soundEnabled ? SOUND_CHANNEL_ID : SILENT_CHANNEL_ID,
+        sound: options.soundEnabled ? ALARM_SOUND : SILENT_SOUND,
         smallIcon: SMALL_ICON,
         iconColor: ICON_COLOR,
         extra: { slotId: item.slotId },
+        ...androidOptions,
       })),
     });
   }
 
-  async notifyNow(title: string, body: string): Promise<void> {
-    await this.ensureChannel();
+  async notifyNow(
+    title: string,
+    body: string,
+    options?: ScheduleOptions,
+  ): Promise<void> {
+    const soundEnabled = options?.soundEnabled ?? true;
+    await this.ensureChannel(soundEnabled);
+    const exact = await this.exactAlarmGranted();
     await LocalNotifications.schedule({
       notifications: [
         {
@@ -115,12 +167,12 @@ export class CapacitorNotifications implements NotificationPort {
             at: new Date(Date.now() + 1000),
             allowWhileIdle: true,
           },
-          channelId: CHANNEL_ID,
-          // O port não recebe `soundEnabled` em `notifyNow`; o teste sempre toca o alarme.
-          sound: ALARM_SOUND,
+          channelId: soundEnabled ? SOUND_CHANNEL_ID : SILENT_CHANNEL_ID,
+          sound: soundEnabled ? ALARM_SOUND : SILENT_SOUND,
           smallIcon: SMALL_ICON,
           iconColor: ICON_COLOR,
           extra: { slotId: 'test' },
+          ...(this.isAndroid() ? { isExactNotification: exact } : {}),
         },
       ],
     });

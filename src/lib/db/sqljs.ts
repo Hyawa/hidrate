@@ -31,8 +31,8 @@ CREATE TABLE IF NOT EXISTS settings (
   daily_goal_ml INTEGER NOT NULL DEFAULT 2000,
   glass_size_ml INTEGER NOT NULL DEFAULT 200,
   interval_minutes INTEGER NOT NULL DEFAULT 60,
-  window_start TEXT NOT NULL DEFAULT '08:00',
-  window_end TEXT NOT NULL DEFAULT '20:00',
+  window_start TEXT NOT NULL DEFAULT '10:00',
+  window_end TEXT NOT NULL DEFAULT '22:00',
   sound_enabled INTEGER NOT NULL DEFAULT 1,
   skip_when_goal_met INTEGER NOT NULL DEFAULT 1,
   autostart INTEGER NOT NULL DEFAULT 0,
@@ -93,8 +93,10 @@ function rowToSettings(row: SqlValue[]): Settings {
     dailyGoalMl: toNumber(row[1]),
     glassSizeMl: toNumber(row[2]),
     intervalMinutes: toNumber(row[3]),
-    windowStart: toText(row[4]),
-    windowEnd: toText(row[5]),
+    // Colunas legadas: `window_start` guarda o 1º copo previsto e
+    // `window_end` o limite de silêncio (ver docs/SPECS.md §8).
+    firstGlassTime: toText(row[4]),
+    lastReminderTime: toText(row[5]),
     soundEnabled: toNumber(row[6]) !== 0,
     skipWhenGoalMet: toNumber(row[7]) !== 0,
     autostart: toNumber(row[8]) !== 0,
@@ -184,13 +186,13 @@ class SqlJsWaterRepository implements WaterRepository {
       assignments.push('interval_minutes = ?');
       params.push(Math.round(patch.intervalMinutes));
     }
-    if (patch.windowStart !== undefined) {
+    if (patch.firstGlassTime !== undefined) {
       assignments.push('window_start = ?');
-      params.push(patch.windowStart);
+      params.push(patch.firstGlassTime);
     }
-    if (patch.windowEnd !== undefined) {
+    if (patch.lastReminderTime !== undefined) {
       assignments.push('window_end = ?');
-      params.push(patch.windowEnd);
+      params.push(patch.lastReminderTime);
     }
     if (patch.soundEnabled !== undefined) {
       assignments.push('sound_enabled = ?');
@@ -394,7 +396,10 @@ class SqlJsWaterRepository implements WaterRepository {
 }
 
 /** Garante a linha única de settings; retorna true quando ela foi criada agora. */
-function ensureSettingsRow(db: SqlDatabase): boolean {
+function ensureSettingsRow(
+  db: SqlDatabase,
+  defaults: Omit<Settings, 'updatedAt'>,
+): boolean {
   const existing = db.exec('SELECT id FROM settings WHERE id = 1');
   if ((existing[0]?.values.length ?? 0) > 0) return false;
 
@@ -403,14 +408,14 @@ function ensureSettingsRow(db: SqlDatabase): boolean {
       'window_end, sound_enabled, skip_when_goal_met, autostart, updated_at) ' +
       'VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
-      DEFAULT_SETTINGS.dailyGoalMl,
-      DEFAULT_SETTINGS.glassSizeMl,
-      DEFAULT_SETTINGS.intervalMinutes,
-      DEFAULT_SETTINGS.windowStart,
-      DEFAULT_SETTINGS.windowEnd,
-      DEFAULT_SETTINGS.soundEnabled ? 1 : 0,
-      DEFAULT_SETTINGS.skipWhenGoalMet ? 1 : 0,
-      DEFAULT_SETTINGS.autostart ? 1 : 0,
+      defaults.dailyGoalMl,
+      defaults.glassSizeMl,
+      defaults.intervalMinutes,
+      defaults.firstGlassTime,
+      defaults.lastReminderTime,
+      defaults.soundEnabled ? 1 : 0,
+      defaults.skipWhenGoalMet ? 1 : 0,
+      defaults.autostart ? 1 : 0,
       new Date().toISOString(),
     ],
   );
@@ -432,7 +437,13 @@ export async function openWaterDatabase(
   let createdSettings = false;
   try {
     db.exec(MIGRATION_SQL);
-    createdSettings = ensureSettingsRow(db);
+    // No celular o padrão é silêncio + vibração (nada de som de alarme);
+    // no desktop o som ajuda quando o usuário está de fones ouvindo música.
+    const defaults: Omit<Settings, 'updatedAt'> =
+      persistence.kind === 'capacitor'
+        ? { ...DEFAULT_SETTINGS, soundEnabled: false }
+        : DEFAULT_SETTINGS;
+    createdSettings = ensureSettingsRow(db, defaults);
   } catch (error) {
     db.close();
     throw error;

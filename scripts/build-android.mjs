@@ -8,9 +8,44 @@ import { fileURLToPath } from 'node:url';
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const androidDir = join(projectRoot, 'android');
 
-const JAVA_HOME = process.env.JAVA_HOME || 'C:\\Android\\jdk21';
-const ANDROID_HOME = process.env.ANDROID_HOME || 'C:\\Android';
-const ANDROID_SDK_ROOT = process.env.ANDROID_SDK_ROOT || ANDROID_HOME;
+function firstExisting(candidates) {
+  return candidates.find((candidate) => candidate && existsSync(candidate)) ?? null;
+}
+
+function findJdk() {
+  return firstExisting([
+    process.env.JAVA_HOME,
+    'C:\\Android\\jdk21',
+    'C:\\Program Files\\Android\\Android Studio\\jbr',
+    'C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.13.9-hotspot',
+  ]);
+}
+
+function findAndroidSdk() {
+  return firstExisting([
+    process.env.ANDROID_HOME,
+    process.env.ANDROID_SDK_ROOT,
+    'C:\\Android',
+    process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Android', 'Sdk') : null,
+  ]);
+}
+
+const JAVA_HOME = findJdk();
+const ANDROID_HOME = findAndroidSdk();
+const ANDROID_SDK_ROOT = ANDROID_HOME;
+
+if (!JAVA_HOME) {
+  console.error(
+    'JDK 21 não encontrado. Defina JAVA_HOME (ex.: C:\\Android\\jdk21) antes do build.',
+  );
+  process.exit(1);
+}
+if (!ANDROID_HOME) {
+  console.error(
+    'Android SDK não encontrado. Defina ANDROID_HOME (ex.: %LOCALAPPDATA%\\Android\\Sdk).',
+  );
+  process.exit(1);
+}
 
 const env = {
   ...process.env,

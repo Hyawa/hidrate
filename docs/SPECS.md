@@ -112,6 +112,8 @@ O `sql.js` é inicializado com `locateFile` apontando para o asset `sql-wasm.was
 ### 5.4 Schema
 Ver `PLAN.md` §4. Tabelas: `settings` (linha única `id = 1`), `intakes` (registro de cada copo) e `reminders` (agendamentos e status). Índices em `consumed_at` e `scheduled_at`. Datas em ISO 8601; agregações diárias por `substr(consumed_at, 1, 10)`.
 
+**Colunas legadas reaproveitadas (2026-12-14):** `window_start` e `window_end` são mantidas no banco para evitar migração, mas passaram a significar **horário previsto do primeiro copo** e **limite de silêncio**. O adapter `sql.js` mapeia essas colunas para `firstGlassTime`/`lastReminderTime` em `Settings`; nenhuma migração de dados é necessária. O default de `sound_enabled` é aplicado por plataforma (`ensureSettingsRow`): `1` no desktop/Web e `0` no Capacitor.
+
 ---
 
 ## 6. Notificações
@@ -119,45 +121,62 @@ Ver `PLAN.md` §4. Tabelas: `settings` (linha única `id = 1`), `intakes` (regis
 ### 6.1 Arquitetura
 **Decisão:** interface `NotificationPort` + três adapters:
 - `ElectronNotifications`: cria `Notification` no **processo principal** e agenda com `setTimeout`; reavalia agendamento no evento `powerMonitor 'resume'` (sleep/hibernação).
-- `CapacitorNotifications`: `@capacitor/local-notifications`, usando `schedule()` com `at: Date`, `id` estável e canal Android próprio.
+- `CapacitorNotifications`: `@capacitor/local-notifications`, usando `schedule()` com `at: Date`, `id` estável e canais Android próprios (com/sem som).
 - `WebNotifications`: `Notification` API + timers, apenas para desenvolvimento no navegador.
 
-**Justificativa:** a regra de negócio (quando lembrar) fica isolada da plataforma. Isso permite testar o scheduler sem Electron/Capacitor e trocar um adapter sem mexer no domínio.
+**Âncora no primeiro copo (2026-12-14):** cada dia tem uma âncora — o primeiro `consumed_at` registrado naquele dia. Sem copo registrado, a âncora é a **mediana dos primeiros copos dos últimos 7 dias** (fallback: `first_glass_time`). O slot 0 é o primeiro copo em si; por isso uma âncora real gera `N - 1` avisos a partir de `âncora + intervalo`. Antes do primeiro copo, o slot 0 vira o aviso **"bora começar?"** no horário previsto, seguido dos demais intervalos: garante cobertura dos dias futuros mesmo sem abrir o app.
+
+**Janela de agendamento (2026-12-13):** `planPending()` gera hoje + os próximos dias, limitado a **60 notificações pendentes** (margem sob o limite de 64 do iOS). Com a configuração padrão isso cobre ~6 dias, então os lembretes continuam chegando mesmo se o app não for aberto. O hook `useReminders` só agenda slots futuros; ao bater a meta, apenas os slots de hoje são suprimidos. Os dias futuros usam a previsão e são corrigidos quando o primeiro copo do dia é registrado.
+
+**Alarme exato (Android):** o adapter consulta `checkExactNotificationSetting()` e envia `isExactNotification` conforme a autorização. O manifesto declara `USE_EXACT_ALARM` (recurso de app de lembretes de horário), o que dispensa o fluxo interativo de `SCHEDULE_EXACT_ALARM`; quando o sistema ainda assim negar, a tela de Ajustes oferece “Permitir horários exatos” via `changeExactNotificationSetting()`.
+
+**Justificativa:** a regra de negócio (quando lembrar) fica isolada da plataforma. Isso permite testar o scheduler sem Electron/Capacitor e trocar um adapter sem mexer no domínio. O agendamento multi-dia resolve o caso real de o usuário não abrir o app por alguns dias; o limite de 60 equilibra cobertura e o teto do iOS.
 
 ### 6.2 Permissões
 - **Android 13+:** solicitar `POST_NOTIFICATIONS` em runtime na primeira abertura, com explicação amigável.
+- **Android 12+:** verificar autorização de alarmes exatos; declarar `USE_EXACT_ALARM` e oferecer atalho para “Alarmes e lembretes” quando negada.
 - **iOS:** pedir permissão via `LocalNotifications.requestPermissions()`.
 - **Electron:** notificações do sistema não exigem permissão explícita, mas o app deve estar com `app.setLoginItemSettings` ativo para sobreviver a reinícios.
 
 ### 6.3 Robustez
-- Sempre `cancel()` os agendamentos antigos antes de aplicar os novos (evita duplicidade ao trocar configurações ou reiniciar).
-- Clique na notificação: abre o app/dashboard e destaca o botão de registrar copo (listener de `localNotificationActionPerformed` no Capacitor; `Notification.on('click')` no Electron via IPC).
-- Status dos lembretes registrado em `reminders` para auditoria e para marcar os perdidos.
+- Sempre `cancel()` os agendamentos antigos antes de aplicar os novos (evita duplicidade ao trocar configurações ou reiniciar). O hook serializa as operações para que um efeito antigo não cancele a programação nova.
+- Reagenda ao abrir/voltar ao app (`visibilitychange`/`focus`), ao salvar configurações, **ao registrar cada copo** (a âncora real muda o plano), ao bater a meta e na virada do dia. No Electron também reage a `powerMonitor 'resume'` e ao tray.
+- O `scheduleFingerprint` inclui a âncora real e o horário previsto, então registrar o primeiro copo cancela o `nudge` e remarca os slots seguintes sem depender de reload.
+- Clique na notificação: abre o app/dashboard e destaca o botão de registrar copo (listener de `localNotificationActionPerformed` no Capacitor, inclusive em cold start; `Notification.on('click')` no Electron via IPC).
+- Status dos lembretes registrado em `reminders` para auditoria e para marcar os perdidos (a tabela está pronta; o preenchimento pode evoluir junto de relatórios).
 
 ---
 
 ## 7. Alarme sonoro
 
-**Decisão:**
-- **Desktop/in-app:** beep gerado pela **Web Audio API** (`OscillatorNode`, 3 pulsos curtos em ~880 Hz com envelope de gain). Nenhum arquivo de áudio no bundle.
-- **Mobile:** Web Audio **não toca com o app em background**. Por isso, um **arquivo WAV gerado por script** (`scripts/generate-alarm-wav.mjs`) é copiado para `android/app/src/main/res/raw/alarm.wav` e usado como `sound: 'alarm'` na notificação local. No iOS, se o som customizado não estiver disponível, usa-se o som padrão do sistema.
+**Decisão (2026-12-14): no celular, silêncio absoluto por padrão.**
+- **Desktop/in-app:** beep gerado pela **Web Audio API** (`OscillatorNode`, 3 pulsos curtos em ~880 Hz com envelope de gain). Nenhum arquivo de áudio no bundle. `sound_enabled` nasce **ligado**.
+- **Mobile:** `sound_enabled` nasce **desligado** — só notificação e vibração. Web Audio **não toca com o app em background**; um **WAV gerado por script** (`scripts/generate-alarm-wav.mjs`) é copiado para `android/app/src/main/res/raw/alarm.wav` e usado como `sound: 'alarm.wav'` **apenas se** o usuário ligar o som. No iOS, se o som customizado não estiver disponível, usa-se o som padrão do sistema.
+- **Nunca é despertador:** o som é uma notificação comum, de ~1,2 s (os 3 bipes), no volume de notificação do aparelho. Sem loop, sem `AudioAttributes` de alarme e sem bypass de Não Perturbe.
+- **Canais Android com/sem som:** no Android 8+ o som é imutável por canal de notificação. O script também gera `silent.wav`; o adapter cria `hidrate-sound` ou `hidrate-silent` conforme `sound_enabled`, pois não é possível remover o som de um canal já criado.
 - Flag do usuário `sound_enabled` controla o comportamento nos dois alvos.
 - No Electron, usar `--autoplay-policy=no-user-gesture-required` e/ou destravar o `AudioContext` no primeiro gesto do usuário, para garantir som mesmo com a janela minimizada.
 
-**Justificativa:** atende à escolha do usuário por "som gerado no código" no desktop, sem esconder a limitação real das WebViews em background.
+**Justificativa:** o usuário quer lembretes discretos no celular (pode estar dormindo ou em reunião) e nunca um alarme de despertador. O desktop pode ter som porque o contexto é outro. A limitação real das WebViews em background justifica o WAV nativo.
 
 ---
 
 ## 8. Agendamento e domínio
 
-**Decisão:** módulo puro `scheduler.ts`, sem dependência de plataforma:
-1. `N = ceil(meta_diaria_ml / tamanho_copo_ml)`
-2. `intervalo_efetivo = min(intervalo_configurado, floor(minutos_da_janela / N))`
-3. Horários = `inicio_janela + i * intervalo_efetivo`, `i ∈ [0, N-1]`
-4. Lembrete é ignorado se `total_ingestido_hoje >= meta_diaria` (configurável via `skip_when_goal_met`)
-5. Recalcular ao trocar configurações e ao virar o dia.
+**Decisão (2026-12-14): a rotina do usuário define os horários, não uma janela fixa.**
 
-**Justificativa:** com meta 2000 ml, copo 200 ml e 60 min, geramos exatamente 10 lembretes (08:00–17:00), não 14 nem 8. O intervalo efetivo impede estouro da janela quando o usuário aumenta a meta. A lógica pura é facilmente testável com Vitest.
+Regras do módulo puro `scheduler.ts` (sem dependência de plataforma):
+
+1. `N = ceil(meta_diaria_ml / tamanho_copo_ml)` (teto de `MAX_REMINDERS = 64`).
+2. **Âncora do dia** = primeiro `consumed_at` do dia **a partir das 05:00** (ou do primeiro copo previsto, se configurado mais cedo). Copos de madrugada contam no total, mas não ancoram — senão um copo às 01:30 deixaria o dia inteiro sem avisos. Sem âncora, usa-se a **mediana dos primeiros copos elegíveis dos últimos 7 dias** (fallback: `first_glass_time`).
+3. Com âncora real, o copo ocupa o slot 0 e os avisos são `âncora + i * intervalo`, `i = 1..N-1` — **intervalos fixos**, não reiniciam a cada copo.
+4. Sem âncora real, o slot 0 é um `nudge` ("bora começar?") no horário previsto e os demais seguem `i = 1..N-1`.
+5. Nada é agendado depois de `last_reminder_time` (limite de silêncio); os slots excedentes somam em `skippedByLimit`.
+6. Nenhum aviso é gerado se `total_ingestido_hoje >= meta_diaria` (`skip_when_goal_met`).
+7. `planPending()` agenda hoje + até 7 dias (máx. 60 pendentes). Hoje usa a âncora real; os próximos dias usam a previsão (o primeiro copo de hoje, quando existir, vira a previsão) e são corrigidos quando o primeiro copo de cada dia é registrado.
+8. Recalcular ao registrar um copo, trocar configurações, bater a meta, virar o dia (meia-noite) e ao voltar ao app.
+
+**Justificativa:** o usuário acorda ~10:00 e dorme ~02:30; uma janela fixa 08:00–20:00 produzia lembretes na hora errada. Ancorar no primeiro copo faz o app seguir a rotina real de cada dia, inclusive fins de semana, sem exigir configuração. A mediana dos últimos 7 dias evita que um dia atípico desloque a previsão. O aviso único "bora começar?" resolve o começo do dia sem encher o usuário de notificações. A lógica pura é testável com Vitest (24 testes só de scheduler).
 
 ---
 
@@ -199,9 +218,11 @@ Ver `PLAN.md` §3. Resumo: `src/` (UI + domínio + adapters), `electron/` (main/
 | CSP da WebView bloqueando WASM | ajustar CSP para permitir `wasm-unsafe-eval` no `capacitor.config.ts`/index.html |
 | `AudioContext` suspenso | flag `--autoplay-policy=no-user-gesture-required` + unlock no primeiro clique |
 | Permissão de notificação negada no Android 13+ | tela de explicação e link para configurações do sistema |
+| Alarmes exatos negados no Android 14+ | `USE_EXACT_ALARM` no manifesto + atalho “Permitir horários exatos” |
 | Build iOS impossível no Windows | gerar projeto e documentar; build em macOS/CI |
-| JDK do PATH é 17, Capacitor 9 pode exigir 21 | `JAVA_HOME=C:\Android\jdk21` nos scripts de build |
-| Agendamentos duplicados | cancelar tudo antes de reagendar; ids estáveis |
+| JDK/SDK fora do PATH | `scripts/build-android.mjs` detecta `JAVA_HOME`, Android Studio `jbr` e `%LOCALAPPDATA%\Android\Sdk` |
+| Agendamentos duplicados | cancelar tudo antes de reagendar; ids estáveis; fila serializada no hook |
+| App sem abrir por vários dias | agendar até 60 notificações cobrindo ~6 dias; reagendar ao abrir/voltar |
 
 ---
 
@@ -218,3 +239,16 @@ Ver `PLAN.md` §3. Resumo: `src/` (UI + domínio + adapters), `electron/` (main/
 | 2026-12-12 | `sql.js` mantido no pré-bundle do Vite (sem `optimizeDeps.exclude`) | O build browser CJS não expõe `default` quando fica fora do pré-bundle |
 | 2026-12-12 | Assets Android (ícone, foreground adaptativo, splash, `ic_stat_hidrate`) gerados por `scripts/generate-android-assets.mjs` sem dependências | Identidade visual própria e ícone válido para a notificação local |
 | 2026-12-12 | Android gerado com `cap add android` e build via JDK 21 de `C:\Android\jdk21` | Validado o fluxo completo de APK debug |
+| 2026-12-13 | Agendamento multi-dia (`planPending`, limite de 60 pendentes) + reagendamento ao voltar ao app | Lembretes continuam com o app fechado por dias; antes só o dia atual era agendado |
+| 2026-12-13 | Canais Android separados para som/silêncio + `silent.wav` gerado por script | Android não permite remover som de um canal depois de criado |
+| 2026-12-13 | `USE_EXACT_ALARM` + consulta/atalho de alarmes exatos no Android 14+ | Garantir disparo no minuto certo sem depender de permissão interativa |
+| 2026-12-13 | Listener `localNotificationActionPerformed` abre o dashboard (inclusive cold start) | Toque na notificação leva direto à ação de registrar copo |
+| 2026-12-13 | `build-android.mjs` detecta JDK/SDK por env e caminhos do Android Studio | Ambiente atual usa `%LOCALAPPDATA%\Android\Sdk` e `jbr` (JDK 21) |
+| 2026-12-13 | Validado em Galaxy M23 (Android 14): teste, background, processo encerrado, toque e 60 alarmes agendados | Confirmação em aparelho real; banco restaurado após reinstalação |
+| 2026-12-13 | Teste com som desligado entrega no canal `hidrate-silent` (`sound=null`); teste com som ligado usa `alarm.wav` | Confirma que a troca de canal funciona sem recriar notificações já agendadas |
+| 2026-12-13 | `notifyNow` passou a receber `soundEnabled` no `ScheduleOptions` | O botão “Testar notificação” respeita a preferência de som como os lembretes |
+| 2026-12-14 | **Regra central mudou:** lembretes ancorados no primeiro copo do dia; `nudge` "bora começar?" antes dele; limite "não perturbar após" | Janela fixa 08:00–20:00 não batia com a rotina real (acorda ~10:00, dorme ~02:30) |
+| 2026-12-14 | Previsão do 1º copo = mediana dos últimos 7 dias; dias futuros pré-agendados com a previsão e corrigidos ao registrar o copo | Mantém cobertura de ~6 dias com o app fechado e ainda segue a rotina |
+| 2026-12-14 | `Settings` renomeado para `firstGlassTime`/`lastReminderTime`; colunas `window_start`/`window_end` reaproveitadas | Evita migração de banco e mantém compatibilidade com instalações existentes |
+| 2026-12-14 | `soundEnabled` nasce desligado no Capacitor e ligado no desktop; nunca é despertador | Pedido explícito de silêncio/vibração no celular |
+| 2026-12-14 | Copos antes de 05:00 (ou do 1º copo previsto, se mais cedo) contam no total, mas não ancoram a rotina | Um copo às 01:30 deixaria o dia inteiro sem avisos; escolha do usuário |

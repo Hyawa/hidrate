@@ -38,4 +38,11 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!--
+      Lembretes de hidratação são alarmes de horário. USE_EXACT_ALARM garante
+      o disparo no minuto certo no Android 13+, sem depender de uma autorização
+      interativa ("Alarmes e lembretes"). O plugin de notificações locais já
+      declara POST_NOTIFICATIONS, SCHEDULE_EXACT_ALARM e RECEIVE_BOOT_COMPLETED.
+    -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 </manifest>

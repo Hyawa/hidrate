@@ -75,7 +75,11 @@ export class WebNotifications implements NotificationPort {
     }
   }
 
-  async notifyNow(title: string, body: string): Promise<void> {
+  async notifyNow(
+    title: string,
+    body: string,
+    options?: ScheduleOptions,
+  ): Promise<void> {
     if (!this.supported) return;
 
     // `notifyNow` vem do gesto do usuário ("Testar notificação"): aqui sim
@@ -90,7 +94,7 @@ export class WebNotifications implements NotificationPort {
 
     if (Notification.permission !== 'granted') return;
     try {
-      new Notification(title, { body });
+      new Notification(title, { body, silent: options?.soundEnabled === false });
     } catch {
       // Contexto inseguro ou navegador instável: silencioso em dev.
     }

@@ -76,8 +76,13 @@ export default function Dashboard({ reminders }: { reminders: UseRemindersResult
     reminders.plan.reminders[reminders.plan.reminders.length - 1] ?? null;
   const planSummary =
     lastReminder && reminders.plan.reminderCount > 0
-      ? `${reminders.plan.reminderCount} ${reminders.plan.reminderCount === 1 ? 'lembrete' : 'lembretes'} até ${formatTime(lastReminder.at)}`
+      ? `${reminders.plan.reminderCount} ${
+          reminders.plan.reminderCount === 1 ? 'aviso' : 'avisos'
+        } até ${formatTime(lastReminder.at)}`
       : null;
+  const nextSlot =
+    reminders.plan.reminders.find((slot) => slot.at.getTime() > now.getTime()) ?? null;
+  const nextIsNudge = nextSlot?.kind === 'nudge';
 
   const recentIntakes = sortIntakesDesc(todayIntakes).slice(0, 8);
   const glassCount = todayIntakes.length;
@@ -287,7 +292,12 @@ export default function Dashboard({ reminders }: { reminders: UseRemindersResult
             </span>
             <div>
               <h2 className="text-base font-bold text-slate-900">Próximo lembrete</h2>
-              <p className="text-xs text-slate-400">Janela ativa: {settings.windowStart}–{settings.windowEnd}</p>
+              <p className="text-xs text-slate-400">
+                {reminders.plan.anchorEstimated
+                  ? `1º copo previsto: ${formatTime(reminders.plan.anchorAt)}`
+                  : `Contando do seu 1º copo: ${formatTime(reminders.plan.anchorAt)}`}
+                {' · '}sem avisos após {settings.lastReminderTime}
+              </p>
             </div>
           </div>
 
@@ -348,6 +358,12 @@ export default function Dashboard({ reminders }: { reminders: UseRemindersResult
                   ? 'Você receberá uma notificação com som.'
                   : 'Você receberá uma notificação, sem som.'}
               </p>
+              {nextIsNudge && (
+                <p className="mt-2 rounded-xl bg-brand-50 px-3 py-2 text-xs leading-relaxed text-brand-800 ring-1 ring-brand-100">
+                  Esse é o convite para começar: ao registrar o primeiro copo, os próximos
+                  horários passam a contar dele.
+                </p>
+              )}
             </div>
           ) : (
             <div className="mt-6 flex flex-col items-center gap-2 text-center">
@@ -356,8 +372,11 @@ export default function Dashboard({ reminders }: { reminders: UseRemindersResult
               </span>
               <p className="font-semibold text-slate-800">Nenhum lembrete restante hoje</p>
               <p className="max-w-xs text-sm leading-relaxed text-slate-500">
-                A janela de hoje terminou às {settings.windowEnd}. Amanhã recomeçamos às{' '}
-                {settings.windowStart} — beba água com calma até lá.
+                {reminders.plan.skippedByLimit > 0
+                  ? `Os horários restantes caem depois do limite de ${settings.lastReminderTime}. Ajuste em Configurações se quiser avisos mais tarde.`
+                  : reminders.plan.anchorEstimated
+                    ? `Sem avisos até ${settings.lastReminderTime} hoje. Amanhã voltamos a partir do primeiro copo previsto às ${settings.firstGlassTime}.`
+                    : `Os avisos de hoje vão até ${settings.lastReminderTime}. Amanhã recomeçamos a partir do seu primeiro copo.`}
               </p>
               {planSummary && <p className="text-xs text-slate-400">{planSummary}</p>}
             </div>
