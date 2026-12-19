@@ -94,7 +94,7 @@ function rowToSettings(row: SqlValue[]): Settings {
     glassSizeMl: toNumber(row[2]),
     intervalMinutes: toNumber(row[3]),
     // Colunas legadas: `window_start` guarda o 1º copo previsto e
-    // `window_end` o limite de silêncio (ver docs/SPECS.md §8).
+    // `window_end` é um campo legado; os avisos agora terminam à meia-noite.
     firstGlassTime: toText(row[4]),
     lastReminderTime: toText(row[5]),
     soundEnabled: toNumber(row[6]) !== 0,

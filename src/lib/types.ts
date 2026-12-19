@@ -10,10 +10,7 @@ export interface Settings {
    * do dia ainda não foi registrado.
    */
   firstGlassTime: string;
-  /**
-   * HH:mm no fuso local. Último horário em que um lembrete pode tocar
-   * ("não perturbar após"). Precisa ser pelo menos 30 min depois do primeiro.
-   */
+  /** Campo legado de banco, mantido por compatibilidade; o agendador usa meia-noite. */
   lastReminderTime: string;
   soundEnabled: boolean;
   skipWhenGoalMet: boolean;

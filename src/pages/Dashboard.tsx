@@ -296,7 +296,7 @@ export default function Dashboard({ reminders }: { reminders: UseRemindersResult
                 {reminders.plan.anchorEstimated
                   ? `1º copo previsto: ${formatTime(reminders.plan.anchorAt)}`
                   : `Contando do seu 1º copo: ${formatTime(reminders.plan.anchorAt)}`}
-                {' · '}sem avisos após {settings.lastReminderTime}
+                {' · '}avisos até 00:00
               </p>
             </div>
           </div>
@@ -373,10 +373,10 @@ export default function Dashboard({ reminders }: { reminders: UseRemindersResult
               <p className="font-semibold text-slate-800">Nenhum lembrete restante hoje</p>
               <p className="max-w-xs text-sm leading-relaxed text-slate-500">
                 {reminders.plan.skippedByLimit > 0
-                  ? `Os horários restantes caem depois do limite de ${settings.lastReminderTime}. Ajuste em Configurações se quiser avisos mais tarde.`
+                  ? 'O limite diário de horários foi atingido.'
                   : reminders.plan.anchorEstimated
-                    ? `Sem avisos até ${settings.lastReminderTime} hoje. Amanhã voltamos a partir do primeiro copo previsto às ${settings.firstGlassTime}.`
-                    : `Os avisos de hoje vão até ${settings.lastReminderTime}. Amanhã recomeçamos a partir do seu primeiro copo.`}
+                    ? `Sem avisos restantes até 00:00. Amanhã voltamos a partir do primeiro copo previsto às ${settings.firstGlassTime}.`
+                    : 'Sem avisos restantes até 00:00. Amanhã recomeçamos a partir do seu primeiro copo.'}
               </p>
               {planSummary && <p className="text-xs text-slate-400">{planSummary}</p>}
             </div>

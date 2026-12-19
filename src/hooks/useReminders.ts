@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getNotificationPort } from '@/lib/notifications';
 import type { ExactAlarmState, PermissionState } from '@/lib/notifications/port';
-import { dayKey, formatClock, parseClock } from '@/lib/time';
+import { dayKey, formatClock } from '@/lib/time';
 import {
   nextReminder,
   planDay,
@@ -47,26 +47,25 @@ export function useReminders(
   const [permission, setPermission] = useState<PermissionState>('prompt');
   const [exactAlarm, setExactAlarm] = useState<ExactAlarmState>('unsupported');
 
-  const predictedMinutes = useMemo(() => {
-    const limit = parseClock(settings.lastReminderTime);
-    // 30 min de folga para o aviso "bora começar" caber antes do silêncio.
-    const latest = limit == null ? undefined : Math.max(0, limit - 30);
-    return predictedAnchorMinutes(recentFirstIntakeMinutes, settings.firstGlassTime, latest);
-  }, [recentFirstIntakeMinutes, settings.firstGlassTime, settings.lastReminderTime]);
+  const predictedMinutes = useMemo(
+    () => predictedAnchorMinutes(recentFirstIntakeMinutes, settings.firstGlassTime),
+    [recentFirstIntakeMinutes, settings.firstGlassTime],
+  );
 
   const anchor = useMemo<DayAnchor>(
     () => ({ actual: todayFirstIntakeAt, predictedMinutes }),
     [todayFirstIntakeAt, predictedMinutes],
   );
 
-  const [plan, setPlan] = useState<SchedulePlan>(() =>
-    planDay(settings, new Date(), todayTotal, {
-      actual: todayFirstIntakeAt,
-      predictedMinutes,
-    }),
-  );
   const [tick, setTick] = useState(0);
   const [now, setNow] = useState(() => new Date());
+  // Derive the visible countdown from the latest intake immediately. Keeping
+  // this in effect state can leave the old predicted timer on screen while the
+  // asynchronous permission check and notification reschedule are in flight.
+  const plan = planDay(settings, now, todayTotal, {
+    actual: todayFirstIntakeAt,
+    predictedMinutes,
+  });
   const queueRef = useRef<Promise<void>>(Promise.resolve());
 
   const reschedule = useCallback(() => setTick((value) => value + 1), []);
@@ -91,12 +90,6 @@ export function useReminders(
       }
 
       const momento = new Date();
-      const currentPlan = planDay(settings, momento, todayTotal, {
-        actual: todayFirstIntakeAt,
-        predictedMinutes,
-      });
-      setPlan(currentPlan);
-
       await port.cancelAll();
       if (cancelled) return;
 
@@ -154,7 +147,6 @@ export function useReminders(
     settings.dailyGoalMl,
     settings.soundEnabled,
     settings.firstGlassTime,
-    settings.lastReminderTime,
     todayTotal,
     todayFirstIntakeAt,
     predictedMinutes,

@@ -18,7 +18,7 @@ import type { UseRemindersResult } from '@/hooks/useReminders';
 import { cn } from '@/lib/cn';
 import type { PermissionState } from '@/lib/notifications/port';
 import { planDay, summarizeSchedule } from '@/lib/scheduler';
-import { formatMl, formatTime, windowMinutes } from '@/lib/time';
+import { formatTime } from '@/lib/time';
 import { GLASS_PRESETS } from '@/lib/types';
 import {
   validateSettings,
@@ -56,7 +56,6 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
   const [glassInput, setGlassInput] = useState<string>(String(settings.glassSizeMl));
   const [intervalInput, setIntervalInput] = useState<string>(String(settings.intervalMinutes));
   const [firstGlassTime, setFirstGlassTime] = useState<string>(settings.firstGlassTime);
-  const [lastReminderTime, setLastReminderTime] = useState<string>(settings.lastReminderTime);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(settings.soundEnabled);
   const [skipWhenGoalMet, setSkipWhenGoalMet] = useState<boolean>(settings.skipWhenGoalMet);
   const [autostart, setAutostart] = useState<boolean>(settings.autostart);
@@ -80,9 +79,8 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
       glassSizeMl: parseNumber(glassInput),
       intervalMinutes: parseNumber(intervalInput),
       firstGlassTime,
-      lastReminderTime,
     }),
-    [goalInput, glassInput, intervalInput, firstGlassTime, lastReminderTime],
+    [goalInput, glassInput, intervalInput, firstGlassTime],
   );
 
   // Valores seguros para a prévia do agendamento (a validação de verdade
@@ -101,7 +99,6 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
           glassSizeMl: previewGlass,
           intervalMinutes: previewInterval,
           firstGlassTime: draft.firstGlassTime,
-          lastReminderTime: draft.lastReminderTime,
           skipWhenGoalMet,
         },
         new Date(),
@@ -112,13 +109,10 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
       previewGlass,
       previewInterval,
       draft.firstGlassTime,
-      draft.lastReminderTime,
       skipWhenGoalMet,
     ],
   );
 
-  const gapMins = windowMinutes(draft.firstGlassTime, draft.lastReminderTime);
-  const gapInvalid = gapMins < 30;
   const shownReminders = previewPlan.reminders.slice(0, 12);
   const extraReminders = previewPlan.reminders.length - shownReminders.length;
 
@@ -137,7 +131,6 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
       glassSizeMl: Math.round(draft.glassSizeMl),
       intervalMinutes: Math.round(draft.intervalMinutes),
       firstGlassTime: draft.firstGlassTime,
-      lastReminderTime: draft.lastReminderTime,
     };
 
     const validation = validateSettings(normalized);
@@ -161,7 +154,6 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
         glassSizeMl: normalized.glassSizeMl,
         intervalMinutes: normalized.intervalMinutes,
         firstGlassTime: normalized.firstGlassTime,
-        lastReminderTime: normalized.lastReminderTime,
         soundEnabled,
         skipWhenGoalMet,
         autostart: isElectron ? autostart : settings.autostart,
@@ -171,7 +163,6 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
       setGlassInput(String(saved.glassSizeMl));
       setIntervalInput(String(saved.intervalMinutes));
       setFirstGlassTime(saved.firstGlassTime);
-      setLastReminderTime(saved.lastReminderTime);
       setToast({
         message: 'Configurações salvas. O agendamento foi atualizado.',
         tone: 'success',
@@ -387,7 +378,7 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
               <SettingsField
                 label="Intervalo entre lembretes"
                 htmlFor="cfg-interval"
-                hint="Tempo entre os avisos, contado a partir do seu primeiro copo do dia até o limite de silêncio."
+                hint="Tempo entre os avisos. O intervalo escolhido se repete até a meia-noite; no dia seguinte, a contagem recomeça com seu primeiro copo."
                 error={fieldErrors.intervalMinutes}
               >
                 <div className="relative">
@@ -420,44 +411,24 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
                 label="Rotina do dia"
                 htmlFor="cfg-first-glass"
                 hint="Os lembretes contam a partir do primeiro copo que você registrar. Antes disso, o horário previsto é a referência."
-                error={fieldErrors.firstGlassTime ?? fieldErrors.lastReminderTime}
+                error={fieldErrors.firstGlassTime}
               >
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="cfg-first-glass" className="label">
-                      1º copo previsto
-                    </label>
-                    <input
-                      id="cfg-first-glass"
-                      className="input tabular"
-                      type="time"
-                      value={firstGlassTime}
-                      disabled={saving}
-                      aria-invalid={Boolean(fieldErrors.firstGlassTime)}
-                      onChange={(event) => {
-                        setFirstGlassTime(event.target.value);
-                        clearFieldError('firstGlassTime');
-                        clearFieldError('lastReminderTime');
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="cfg-last-reminder" className="label">
-                      Não perturbar após
-                    </label>
-                    <input
-                      id="cfg-last-reminder"
-                      className="input tabular"
-                      type="time"
-                      value={lastReminderTime}
-                      disabled={saving}
-                      aria-invalid={Boolean(fieldErrors.lastReminderTime)}
-                      onChange={(event) => {
-                        setLastReminderTime(event.target.value);
-                        clearFieldError('lastReminderTime');
-                      }}
-                    />
-                  </div>
+                <div className="grid grid-cols-1 gap-3">
+                  <label htmlFor="cfg-first-glass" className="label">
+                    1º copo previsto
+                  </label>
+                  <input
+                    id="cfg-first-glass"
+                    className="input tabular"
+                    type="time"
+                    value={firstGlassTime}
+                    disabled={saving}
+                    aria-invalid={Boolean(fieldErrors.firstGlassTime)}
+                    onChange={(event) => {
+                      setFirstGlassTime(event.target.value);
+                      clearFieldError('firstGlassTime');
+                    }}
+                  />
                 </div>
               </SettingsField>
             </section>
@@ -508,15 +479,7 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
                 {summarizeSchedule(previewPlan)}
               </p>
 
-              {gapInvalid ? (
-                <p className="mt-3 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm leading-relaxed text-amber-800 ring-1 ring-amber-200/70">
-                  <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>
-                    Horários inválidos: o limite de silêncio precisa ficar pelo menos 30 minutos
-                    depois do primeiro copo previsto.
-                  </span>
-                </p>
-              ) : shownReminders.length > 0 ? (
+              {shownReminders.length > 0 ? (
                 <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Horários dos lembretes de hoje">
                   {shownReminders.map((reminder) => (
                     <li
@@ -535,21 +498,16 @@ export default function Configuracoes({ reminders }: { reminders: UseRemindersRe
                 </ul>
               ) : (
                 <p className="mt-3 text-sm text-slate-400">
-                  Sem horários para mostrar com estes valores — confira a meta, o copo e os horários.
+                  Sem horários para mostrar com estes valores — confira o horário do primeiro copo.
                 </p>
               )}
 
               <div className="mt-4 rounded-xl bg-brand-50/70 p-3.5 text-xs leading-relaxed text-brand-900 ring-1 ring-brand-100">
                 <p>
-                  <strong className="font-semibold">Como calculamos:</strong> com{' '}
-                  <span className="tabular">
-                    N = ceil({formatMl(previewGoal)} ÷ {formatMl(previewGlass)}) ={' '}
-                    {previewGlass > 0 ? Math.ceil(previewGoal / previewGlass) : 0} copos
-                  </span>{' '}
-                  no dia, o primeiro copo que você registrar vira o horário zero. Os avisos seguem a
-                  cada <span className="tabular">{previewInterval} min</span> e nada toca depois de{' '}
-                  <span className="tabular">{draft.lastReminderTime || '—'}</span>, para não
-                  perturbar.
+                  <strong className="font-semibold">Como calculamos:</strong> o primeiro copo que
+                  você registrar vira o horário zero. Os avisos seguem a cada{' '}
+                  <span className="tabular">{previewInterval} min</span> até a meia-noite. Depois
+                  dela, a contagem recomeça no novo dia quando chegar o primeiro copo previsto.
                 </p>
                 <p className="mt-2">
                   A prévia usa o horário previsto de{' '}

@@ -1,5 +1,5 @@
 import { addDays, addMinutes, startOfDay } from 'date-fns';
-import { atClock, dayKey, formatClock, parseClock } from './time';
+import { dayKey, formatClock, parseClock } from './time';
 
 export interface SchedulerSettings {
   dailyGoalMl: number;
@@ -7,8 +7,6 @@ export interface SchedulerSettings {
   intervalMinutes: number;
   /** HH:mm previsto para o primeiro copo do dia. */
   firstGlassTime: string;
-  /** HH:mm a partir do qual nenhum lembrete deve tocar. */
-  lastReminderTime: string;
   skipWhenGoalMet: boolean;
 }
 
@@ -43,10 +41,10 @@ export interface SchedulePlan {
   anchorAt: Date;
   /** true enquanto a âncora ainda é uma estimativa (sem copo registrado). */
   anchorEstimated: boolean;
-  /** Quantidade de avisos gerados (já respeitando o limite de silêncio). */
+  /** Quantidade de avisos gerados antes da meia-noite. */
   reminderCount: number;
   effectiveIntervalMinutes: number;
-  /** Slots que ficaram depois de `lastReminderTime` e foram descartados. */
+  /** Slots que excederam o limite de segurança do agendador. */
   skippedByLimit: number;
   complete: boolean;
 }
@@ -72,22 +70,6 @@ export function minutesOfDay(date: Date): number {
 }
 
 /**
- * Copos antes deste horário (05:00 por padrão) não ancoram a rotina: são a
- * madrugada anterior. Eles continuam contando no total do dia, mas o horário
- * zero dos avisos é o primeiro copo **depois** dessa marca. Se a pessoa
- * configurar um primeiro copo mais cedo, o piso acompanha a configuração.
- */
-export const DEFAULT_EARLIEST_ANCHOR_MINUTES = 5 * 60;
-
-/** Piso de horário para um copo virar âncora do dia. */
-export function earliestAnchorMinutes(fallbackClock: string): number {
-  const configured = parseClock(fallbackClock);
-  return configured == null
-    ? DEFAULT_EARLIEST_ANCHOR_MINUTES
-    : Math.min(DEFAULT_EARLIEST_ANCHOR_MINUTES, configured);
-}
-
-/**
  * Horário previsto do primeiro copo: mediana dos primeiros copos recentes.
  * A mediana evita que um dia atípico (acordou cedo/tarde) arraste a previsão.
  * `latestMinutes` descarta horários que deixariam o dia sem nenhum aviso
@@ -102,14 +84,12 @@ export function predictedAnchorMinutes(
     typeof latestMinutes === 'number' && Number.isFinite(latestMinutes)
       ? Math.min(24 * 60 - 1, Math.max(0, latestMinutes))
       : 24 * 60 - 1;
-  const floor = earliestAnchorMinutes(fallbackClock);
-
   const valid = history
-    .filter((minutes) => Number.isFinite(minutes) && minutes >= floor && minutes <= ceiling)
+    .filter((minutes) => Number.isFinite(minutes) && minutes >= 0 && minutes <= ceiling)
     .sort((a, b) => a - b);
 
   if (valid.length === 0) {
-    return Math.min(Math.max(parseClock(fallbackClock) ?? 8 * 60, floor), ceiling);
+    return Math.min(Math.max(parseClock(fallbackClock) ?? 8 * 60, 0), ceiling);
   }
 
   const middle = Math.floor(valid.length / 2);
@@ -123,9 +103,9 @@ export function predictedAnchorMinutes(
  *
  * - Sem copo registrado: o slot 0 é o aviso "bora começar?" no horário previsto
  *   e os demais seguem o intervalo normal (mantém cobertura sem abrir o app).
- * - Com copo registrado: ele ocupa o slot 0, então restam `N - 1` avisos, a
- *   partir de `primeiro_copo + intervalo`.
- * - Nada é agendado depois de `lastReminderTime`.
+ * - Com copo registrado: ele ocupa o slot 0; os avisos começam em
+ *   `primeiro_copo + intervalo`.
+ * - Os avisos seguem até o fim do dia local; a meia-noite inicia um novo dia.
  */
 export function planDay(
   settings: SchedulerSettings,
@@ -138,17 +118,20 @@ export function planDay(
   const actual = anchor?.actual ?? null;
 
   const goal = Math.max(0, Math.floor(settings.dailyGoalMl));
-  const glass = Math.max(1, Math.floor(settings.glassSizeMl));
-  const rawCount = goal > 0 ? Math.ceil(goal / glass) : 0;
-  const glasses = Math.min(MAX_REMINDERS, rawCount);
   const intervalMinutes = Math.max(1, Math.floor(settings.intervalMinutes) || 60);
   const complete = settings.skipWhenGoalMet && goal > 0 && consumedMl >= goal;
 
   const anchorAt =
     actual ?? new Date(startOfDay(date).getTime() + predictedMinutes * 60_000);
-  const limitAt = atClock(date, settings.lastReminderTime);
+  const nextDay = addDays(startOfDay(date), 1);
+  // Número de slots cujo horário é estritamente anterior à meia-noite.
+  const slotsUntilMidnight = Math.max(
+    0,
+    Math.ceil((nextDay.getTime() - anchorAt.getTime()) / (intervalMinutes * 60_000)),
+  );
+  const slotCount = Math.min(MAX_REMINDERS, slotsUntilMidnight);
 
-  if (complete || glasses === 0) {
+  if (complete || goal === 0) {
     return {
       reminders: [],
       anchorAt,
@@ -163,11 +146,11 @@ export function planDay(
   // O primeiro copo já registrado consome o slot 0.
   const startIndex = actual ? 1 : 0;
   const reminders: PlannedReminder[] = [];
-  let skippedByLimit = 0;
+  let skippedByLimit = Math.max(0, slotsUntilMidnight - MAX_REMINDERS);
 
-  for (let index = startIndex; index < glasses; index += 1) {
+  for (let index = startIndex; index < slotCount; index += 1) {
     const at = addMinutes(anchorAt, index * intervalMinutes);
-    if (at.getTime() > limitAt.getTime()) {
+    if (at.getTime() >= nextDay.getTime()) {
       skippedByLimit += 1;
       continue;
     }
@@ -265,7 +248,7 @@ export function summarizeSchedule(plan: SchedulePlan): string {
   if (plan.complete) return 'Meta de hoje atingida — lembretes pausados.';
   if (plan.reminders.length === 0) {
     return plan.skippedByLimit > 0
-      ? 'Os horários caem depois do limite de silêncio — aumente o limite ou reduza o intervalo.'
+      ? 'Há mais horários do que o limite diário de segurança do agendador.'
       : 'Sem lembretes programados para hoje.';
   }
 
@@ -290,7 +273,6 @@ export function scheduleFingerprint(
     settings.glassSizeMl,
     settings.intervalMinutes,
     settings.firstGlassTime,
-    settings.lastReminderTime,
     settings.skipWhenGoalMet ? 1 : 0,
     anchor?.actual ? anchor.actual.toISOString() : `p${anchor?.predictedMinutes ?? ''}`,
     consumedMl >= settings.dailyGoalMl ? 1 : 0,

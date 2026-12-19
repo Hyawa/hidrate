@@ -112,7 +112,7 @@ O `sql.js` é inicializado com `locateFile` apontando para o asset `sql-wasm.was
 ### 5.4 Schema
 Ver `PLAN.md` §4. Tabelas: `settings` (linha única `id = 1`), `intakes` (registro de cada copo) e `reminders` (agendamentos e status). Índices em `consumed_at` e `scheduled_at`. Datas em ISO 8601; agregações diárias por `substr(consumed_at, 1, 10)`.
 
-**Colunas legadas reaproveitadas (2026-12-14):** `window_start` e `window_end` são mantidas no banco para evitar migração, mas passaram a significar **horário previsto do primeiro copo** e **limite de silêncio**. O adapter `sql.js` mapeia essas colunas para `firstGlassTime`/`lastReminderTime` em `Settings`; nenhuma migração de dados é necessária. O default de `sound_enabled` é aplicado por plataforma (`ensureSettingsRow`): `1` no desktop/Web e `0` no Capacitor.
+**Colunas legadas reaproveitadas (2026-12-14):** `window_start` e `window_end` são mantidas no banco para evitar migração. `window_start` guarda o **horário previsto do primeiro copo**; `window_end` permanece por compatibilidade, mas não limita os avisos, que terminam à meia-noite local. O default de `sound_enabled` é aplicado por plataforma (`ensureSettingsRow`): `1` no desktop/Web e `0` no Capacitor.
 
 ---
 
@@ -124,7 +124,7 @@ Ver `PLAN.md` §4. Tabelas: `settings` (linha única `id = 1`), `intakes` (regis
 - `CapacitorNotifications`: `@capacitor/local-notifications`, usando `schedule()` com `at: Date`, `id` estável e canais Android próprios (com/sem som).
 - `WebNotifications`: `Notification` API + timers, apenas para desenvolvimento no navegador.
 
-**Âncora no primeiro copo (2026-12-14):** cada dia tem uma âncora — o primeiro `consumed_at` registrado naquele dia. Sem copo registrado, a âncora é a **mediana dos primeiros copos dos últimos 7 dias** (fallback: `first_glass_time`). O slot 0 é o primeiro copo em si; por isso uma âncora real gera `N - 1` avisos a partir de `âncora + intervalo`. Antes do primeiro copo, o slot 0 vira o aviso **"bora começar?"** no horário previsto, seguido dos demais intervalos: garante cobertura dos dias futuros mesmo sem abrir o app.
+**Âncora no primeiro copo (2026-12-14):** cada dia tem uma âncora — o primeiro `consumed_at` registrado naquele dia. Sem copo registrado, a âncora é a **mediana dos primeiros copos dos últimos 7 dias** (fallback: `first_glass_time`). O slot 0 é o primeiro copo em si; com âncora real, os avisos começam em `âncora + intervalo` e continuam até antes da meia-noite. Antes do primeiro copo, o slot 0 vira o aviso **"bora começar?"** no horário previsto, seguido dos demais intervalos: garante cobertura dos dias futuros mesmo sem abrir o app.
 
 **Janela de agendamento (2026-12-13):** `planPending()` gera hoje + os próximos dias, limitado a **60 notificações pendentes** (margem sob o limite de 64 do iOS). Com a configuração padrão isso cobre ~6 dias, então os lembretes continuam chegando mesmo se o app não for aberto. O hook `useReminders` só agenda slots futuros; ao bater a meta, apenas os slots de hoje são suprimidos. Os dias futuros usam a previsão e são corrigidos quando o primeiro copo do dia é registrado.
 
@@ -167,16 +167,16 @@ Ver `PLAN.md` §4. Tabelas: `settings` (linha única `id = 1`), `intakes` (regis
 
 Regras do módulo puro `scheduler.ts` (sem dependência de plataforma):
 
-1. `N = ceil(meta_diaria_ml / tamanho_copo_ml)` (teto de `MAX_REMINDERS = 64`).
-2. **Âncora do dia** = primeiro `consumed_at` do dia **a partir das 05:00** (ou do primeiro copo previsto, se configurado mais cedo). Copos de madrugada contam no total, mas não ancoram — senão um copo às 01:30 deixaria o dia inteiro sem avisos. Sem âncora, usa-se a **mediana dos primeiros copos elegíveis dos últimos 7 dias** (fallback: `first_glass_time`).
-3. Com âncora real, o copo ocupa o slot 0 e os avisos são `âncora + i * intervalo`, `i = 1..N-1` — **intervalos fixos**, não reiniciam a cada copo.
-4. Sem âncora real, o slot 0 é um `nudge` ("bora começar?") no horário previsto e os demais seguem `i = 1..N-1`.
-5. Nada é agendado depois de `last_reminder_time` (limite de silêncio); os slots excedentes somam em `skippedByLimit`.
+1. Os avisos são gerados a cada intervalo configurado até o fim do dia local (teto de segurança `MAX_REMINDERS = 64`); a meta não determina a quantidade de horários.
+2. **Âncora do dia** = primeiro `consumed_at` do dia local, inclusive depois da meia-noite. Sem âncora, usa-se a **mediana dos primeiros copos dos últimos 7 dias** (fallback: `first_glass_time`).
+3. Com âncora real, o copo ocupa o slot 0 e os avisos são `âncora + i * intervalo`, até antes da meia-noite — **intervalos fixos**, não reiniciam a cada copo.
+4. Sem âncora real, o slot 0 é um `nudge` ("bora começar?") no horário previsto e os demais seguem o intervalo escolhido até antes da meia-noite.
+5. À meia-noite começa um novo dia; os avisos do dia seguinte aguardam o primeiro copo previsto/registrado daquele dia.
 6. Nenhum aviso é gerado se `total_ingestido_hoje >= meta_diaria` (`skip_when_goal_met`).
 7. `planPending()` agenda hoje + até 7 dias (máx. 60 pendentes). Hoje usa a âncora real; os próximos dias usam a previsão (o primeiro copo de hoje, quando existir, vira a previsão) e são corrigidos quando o primeiro copo de cada dia é registrado.
 8. Recalcular ao registrar um copo, trocar configurações, bater a meta, virar o dia (meia-noite) e ao voltar ao app.
 
-**Justificativa:** o usuário acorda ~10:00 e dorme ~02:30; uma janela fixa 08:00–20:00 produzia lembretes na hora errada. Ancorar no primeiro copo faz o app seguir a rotina real de cada dia, inclusive fins de semana, sem exigir configuração. A mediana dos últimos 7 dias evita que um dia atípico desloque a previsão. O aviso único "bora começar?" resolve o começo do dia sem encher o usuário de notificações. A lógica pura é testável com Vitest (24 testes só de scheduler).
+**Histórico:** as regras anteriores de "não perturbar após" e ignorar ingestões antes das 05:00 foram registradas em 2026-12-14. A agenda agora segue o intervalo até a virada do dia e reconhece a primeira ingestão após meia-noite como âncora do novo dia.
 
 ---
 
@@ -251,4 +251,3 @@ Ver `PLAN.md` §3. Resumo: `src/` (UI + domínio + adapters), `electron/` (main/
 | 2026-12-14 | Previsão do 1º copo = mediana dos últimos 7 dias; dias futuros pré-agendados com a previsão e corrigidos ao registrar o copo | Mantém cobertura de ~6 dias com o app fechado e ainda segue a rotina |
 | 2026-12-14 | `Settings` renomeado para `firstGlassTime`/`lastReminderTime`; colunas `window_start`/`window_end` reaproveitadas | Evita migração de banco e mantém compatibilidade com instalações existentes |
 | 2026-12-14 | `soundEnabled` nasce desligado no Capacitor e ligado no desktop; nunca é despertador | Pedido explícito de silêncio/vibração no celular |
-| 2026-12-14 | Copos antes de 05:00 (ou do 1º copo previsto, se mais cedo) contam no total, mas não ancoram a rotina | Um copo às 01:30 deixaria o dia inteiro sem avisos; escolha do usuário |

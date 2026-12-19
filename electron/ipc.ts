@@ -255,7 +255,9 @@ export function registerIpcHandlers(
       throw new TypeError('autostart:set: payload deve ser boolean');
     }
     app.setLoginItemSettings({ openAtLogin: payload });
-    return payload;
+    // Return operation success, not the requested setting value. `false` is
+    // a valid request to disable autostart and must not block other settings.
+    return true;
   });
 
   ipcMain.handle('autostart:get', async (): Promise<boolean> => {

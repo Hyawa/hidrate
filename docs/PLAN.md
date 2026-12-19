@@ -37,18 +37,14 @@ Aplicativo de lembrete de ingestão de água com uma única codebase para **desk
 - Resumo do agendamento efetivo (quantos avisos e a que horas).
 
 ### Regras de agendamento
-- Número de copos do dia: `N = ceil(meta_diaria / tamanho_copo)` (teto de 64).
-- **Âncora no primeiro copo:** o primeiro copo registrado no dia vira o horário
-  zero. Os avisos seguem a cada `intervalo_configurado`, fixos:
-  `primeiro_copo + i * intervalo`, `i = 1..N-1` (o primeiro copo já ocupa o slot 0).
-  Copos de madrugada (antes de 05:00, ou do primeiro copo previsto se for mais
-  cedo) continuam contando no total do dia, mas **não** ancoram os avisos: são a
-  rotina da noite anterior.
+- **Âncora no primeiro copo:** a primeira ingestão do dia local, inclusive após
+  a meia-noite, vira o horário zero. Os avisos seguem no intervalo configurado
+  até antes da próxima meia-noite.
 - **Antes do primeiro copo:** o app usa a mediana dos primeiros copos dos últimos
-  7 dias (fallback: horário previsto) e envia um único aviso "bora começar?"
-  nesse horário, seguido dos demais intervalos — assim os dias futuros continuam
-  cobertos mesmo se o app ficar fechado.
-- **Limite de silêncio:** nada é agendado depois de `não perturbar após`.
+  7 dias (fallback: horário previsto) e envia um aviso "bora começar?" nesse
+  horário, seguido dos demais intervalos.
+- A meta do dia não determina a quantidade de horários; ela só pausa os avisos
+  quando a opção `skip_when_goal_met` está ligada e a meta foi atingida.
 - Se a meta do dia já foi atingida, nenhum aviso é gerado (evita incomodar).
 - O agendamento é recalculado ao registrar um copo (âncora real), ao trocar
   configurações, ao bater a meta e na virada do dia (meia-noite).
@@ -218,8 +214,7 @@ Datas armazenadas em ISO 8601 com timezone (ou normalizadas para localtime docum
 - [x] Fases 0–5 implementadas (domínio/SQLite, notificações, UI, Electron, Capacitor)
 - [x] `pnpm test`: **44 testes** passando (scheduler, métricas, validação, sql.js)
 - [x] `pnpm typecheck` e `pnpm build` limpos
-- [x] Agendamento ancorado no primeiro copo do dia (aviso "bora começar?" + limite de silêncio)
-- [x] Copos de madrugada (antes de 05:00) contam no total, mas não ancoram a rotina
+- [x] Agendamento ancorado no primeiro copo do dia (aviso "bora começar?" + avisos até meia-noite)
 - [x] APK debug compilado e instalado em aparelho real (Galaxy M23, Android 14)
 - [x] Validação em dispositivo:
   - [x] notificação de teste com ícone e som do app

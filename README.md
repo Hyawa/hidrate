@@ -28,14 +28,14 @@ Aplicativo de lembrete de ingestão de água com **uma única codebase** para de
 Os horários não vêm de uma janela fixa: eles seguem a **sua rotina**.
 
 1. O **primeiro copo que você registra no dia** é o horário zero. Os lembretes
-   seguem a cada intervalo configurado (padrão: 60 min), fixos até o limite
-   **"não perturbar após"** (padrão: 22:00). Copos de madrugada (antes de 05:00)
-   contam no total do dia, mas não definem o horário zero.
+   seguem a cada intervalo configurado (padrão: 60 min), até a meia-noite.
+   No dia seguinte, a contagem aguarda o primeiro copo registrado ou o horário
+   previsto para começar. Ingestões depois da meia-noite pertencem ao novo dia.
 2. Antes do primeiro copo, o app usa a **mediana dos primeiros copos dos últimos
    7 dias** (fallback: o horário previsto, padrão 10:00) e envia **um único aviso
    "bora começar?"**. Assim os dias futuros seguem cobertos mesmo sem abrir o app.
-3. O número de copos é `ceil(meta ÷ tamanho do copo)`. O primeiro copo ocupa o
-   primeiro slot; por isso um dia com âncora real rende `N - 1` avisos.
+3. O intervalo determina os horários disponíveis até a meia-noite. O primeiro
+   copo ocupa o horário zero; os avisos seguintes mantêm o intervalo escolhido.
 4. Tudo é recalculado ao registrar um copo, salvar configurações, bater a meta,
    virar o dia e ao voltar ao app.
 5. O app agenda **hoje + os próximos dias** (até 60 notificações pendentes,
